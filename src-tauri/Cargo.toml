@@ -1,0 +1,27 @@
+[package]
+name = "music1516-desktop"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+publish = false
+description = "1516音乐助手桌面版"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+music1516 = { path = ".." }
+tauri = { version = "2", features = [] }
+tauri-plugin-single-instance = "2"
+rfd = { version = "0.15", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+
+[features]
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
+smoke-test = []
+
+[profile.release]
+strip = true

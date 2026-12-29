@@ -283,6 +283,7 @@
       <a id="json" class="save"
         ><i data-icon="file"></i>JSON 乐谱<small>可修改后粘贴导入</small><i data-icon="download"></i
       ></a>
+      <p id="saveError" role="alert" class="danger" hidden></p>
     </dialog>
     <dialog id="help">
       <div class="dialog-head">
@@ -294,12 +295,12 @@
         试试写下一个场景、心情和喜欢的乐器。灵感模式会根据描述选取参数。专业模式可指定速度、主奏、调式和鼓点。
       </p>
       <h3>让大模型写谱</h3>
-      <p>
+      <p id="helpModel">
         点击「模型设置」连接支持浏览器跨域访问的 Chat Completions
         接口，也可以复制指令给大模型，再粘贴乐谱。没有密钥时，可直接用本地规则作曲。
       </p>
       <h3>保留你的作品</h3>
-      <p>
+      <p id="helpWorks">
         当前版本创作器乐曲，不合成人声。作品存放在当前浏览器，下载 WAV 用于试听，或导出 MIDI
         继续编曲。JSON 仅保存乐谱，重新导入时请选好时长。
       </p>

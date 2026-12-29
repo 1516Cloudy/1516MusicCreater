@@ -9,8 +9,8 @@ const LIMIT: usize = 65536;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct Request {
-    seconds: u32,
+pub struct Request {
+    pub seconds: u32,
     #[serde(default)]
     prompt: String,
     #[serde(default)]
@@ -30,7 +30,7 @@ struct Request {
 }
 
 impl Request {
-    fn prepare(self) -> Result<Score, String> {
+    pub fn prepare(self) -> Result<Score, String> {
         if !matches!(self.seconds, 15 | 30 | 60) {
             return Err("请选择 15、30 或 60 秒".into());
         }

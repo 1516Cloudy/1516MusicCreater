@@ -3,6 +3,7 @@ import { composeAI, endpoint, instruction, parseScore } from './model.mjs';
 
 const $ = (id) => document.getElementById(id);
 const audio = $('audio');
+const desktop = globalThis.__TAURI__?.core;
 const storageKey = 'music1516.works.v1';
 const covers = ['sunset', 'night', 'meadow'];
 const styles = ['流行', '民谣', '电子', '爵士', '轻音乐', '摇滚'];
@@ -37,7 +38,21 @@ let settings = { engine: 'local' },
   toastTimer;
 const pending = new Map();
 let worker;
+async function native(command, args) {
+  try {
+    return await desktop.invoke(command, args);
+  } catch (err) {
+    throw new Error(String(err));
+  }
+}
+async function renderNative(input) {
+  const bytes = await native('render_music', { input });
+  const size = new DataView(bytes).getUint32(0, true);
+  const score = JSON.parse(new TextDecoder().decode(new Uint8Array(bytes, 4, size)));
+  return { score, wav: bytes.slice(4 + size) };
+}
 function render(input) {
+  if (desktop) return renderNative(input);
   if (!worker) {
     worker = new Worker('./worker.js');
     worker.onmessage = ({ data }) => {
@@ -101,7 +116,7 @@ function readWorks() {
 }
 function useMemory() {
   storageAvailable = false;
-  $('storageNote').textContent = '无法访问作品存储，修改仅在本页生效，请及时下载。';
+  $('storageNote').textContent = '无法访问作品存储，修改仅在当前窗口生效，请及时导出。';
   toast($('storageNote').textContent);
 }
 // Merge against the latest saved list while holding a lock shared by same-origin tabs.
@@ -263,7 +278,7 @@ function list() {
     apply.append('套用');
     actions.append(
       apply,
-      rowButton('download', `下载 ${song.title}`, () => download(song)),
+      rowButton('download', `${desktop ? '另存为' : '下载'} ${song.title}`, () => download(song)),
     );
     if (library) actions.append(rowButton('trash', `删除 ${song.title}`, () => removeSong(song)));
     row.append(cover, summary, time, actions);
@@ -272,7 +287,7 @@ function list() {
   displayPlay();
 }
 function removeSong(song) {
-  $('removeText').textContent = `从当前浏览器中删除《${song.title}》？删除后无法恢复。`;
+  $('removeText').textContent = `从${desktop ? '桌面作品库' : '当前浏览器'}中删除《${song.title}》？删除后无法恢复。`;
   $('confirmRemove').onclick = async () => {
     $('remove').close();
     await changeWorks((items) => items.filter((s) => s.id !== song.id));
@@ -408,13 +423,46 @@ function skip(delta) {
     playTrack(queue[(trackIndex + delta + queue.length) % queue.length], queue, true);
 }
 let downloads = [];
+let saving = false;
+async function saveNative(song, format) {
+  if (saving) return;
+  saving = true;
+  errorAt('saveError');
+  try {
+    const saved = await native('save_music', {
+      input: { score: song.score, seconds: song.seconds },
+      title: song.title,
+      format,
+    });
+    if (saved) {
+      $('download').close();
+      toast('作品已保存');
+    }
+  } catch (err) {
+    errorAt('saveError', err.message);
+  } finally {
+    saving = false;
+  }
+}
 async function download(song) {
   if (!song) return;
+  $('exportName').textContent = song.title;
+  if (desktop) {
+    errorAt('saveError');
+    for (const format of ['wav', 'midi', 'json']) {
+      $(format).href = '#';
+      $(format).onclick = (event) => {
+        event.preventDefault();
+        saveNative(song, format);
+      };
+    }
+    $('download').showModal();
+    return;
+  }
   try {
     const data =
       (song.id === current?.id && files) ||
       (await render({ score: song.score, seconds: song.seconds }));
-    $('exportName').textContent = song.title;
     downloads.forEach((url) => URL.revokeObjectURL(url));
     downloads = [];
     for (const [id, bytes, ext, type] of [
@@ -482,7 +530,14 @@ async function generate(manual = false) {
   try {
     let score;
     if (mode === 'api') {
-      score = await composeAI(settings, form, controller.signal);
+      score = desktop
+        ? parseScore(await native('compose_music', {
+            address: settings.base,
+            model: settings.model,
+            key: settings.key,
+            content: instruction(form),
+          }))
+        : await composeAI(settings, form, controller.signal);
       score.style = form.style;
     }
     if (mode === 'paste') score = parseScore($('answer').value);
@@ -496,7 +551,7 @@ async function generate(manual = false) {
           ? 'sunset'
           : covers[seed % 3];
     const song = {
-      id: crypto.randomUUID(),
+      id: crypto.randomUUID?.() ?? Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-'),
       title,
       art: artwork,
       prompt: form.prompt,
@@ -529,8 +584,10 @@ function engineUI() {
   $('remote').hidden = method !== 'api';
   for (const id of ['base', 'model', 'key']) $(id).disabled = method !== 'api';
   $('explain').textContent = {
-    local: '按描述中的节奏、情绪和乐器关键词在浏览器中编曲，无需调用大模型。',
-    api: '用兼容 Chat Completions 的大模型生成旋律与和弦。填写接口基础地址或完整地址，需允许浏览器跨域访问。',
+    local: '按描述中的节奏、情绪和乐器关键词在本机编曲，无需调用大模型。',
+    api: desktop
+      ? '桌面版直接连接兼容 Chat Completions 的模型。填写 HTTPS 接口或本机服务地址。'
+      : '用兼容 Chat Completions 的大模型生成旋律与和弦。填写接口基础地址或完整地址，需允许浏览器跨域访问。',
     paste: '在创作区获取指令，复制到你常用的大模型，再把回答粘贴回来。本页不需要 API 密钥。',
   }[method];
   errorAt('modelError');
@@ -625,6 +682,19 @@ $('loop').onclick = () => {
   pressed($('loop'), audio.loop);
 };
 $('export').onclick = () => download(current);
+if (desktop) {
+  $('storageNote').textContent = '作品保存在这台电脑的桌面作品库中。请及时导出备份。';
+  $('download').querySelector('h2').textContent = '另存作品';
+  $('export').lastChild.textContent = '另存为';
+  $('helpModel').textContent = '点击「模型设置」直接连接兼容 Chat Completions 的接口，也可以复制指令并粘贴大模型返回的乐谱。本地作曲支持离线使用。';
+  $('helpWorks').textContent = '作品保存在桌面作品库，与网页版分开存放。按 ⌘S 或 Ctrl+S 导出 WAV、分轨 MIDI 或 JSON 乐谱。重新导入乐谱时请选好时长。当前版本不合成人声。';
+  window.addEventListener('keydown', (e) => {
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
+      e.preventDefault();
+      if (!e.repeat && !document.querySelector('dialog[open]')) $('export').click();
+    }
+  });
+}
 $('reuse').onclick = () => {
   if (current) reuse(current);
 };

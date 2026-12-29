@@ -1,0 +1,67 @@
+name: Desktop packages
+
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: Build on
+        type: choice
+        default: windows-latest
+        options: [windows-latest, macos-latest]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ${{ inputs.platform }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: cargo test --locked
+      - run: node --test tests/model.test.mjs
+      - name: Build Windows x64 applications
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/package-windows.ps1
+      - name: Build universal macOS application
+        if: runner.os == 'macOS'
+        run: |
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          bash scripts/package-macos.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: 1516MusicCreater-${{ runner.os }}
+          path: packages/*
+          if-no-files-found: error
+          retention-days: 14
+      - name: Test desktop engine and model transport
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml --release
+      - name: Test the embedded application in the system WebView
+        run: npm run desktop:smoke
+      - name: Install Windows package and verify the application opens
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $dest = Join-Path $env:RUNNER_TEMP 'music-install'
+          $setup = Start-Process 'packages/1516MusicCreater-Windows-x64-Setup.exe' -ArgumentList '/S',"/D=$dest" -Wait -PassThru
+          if ($setup.ExitCode) { throw "NSIS failed with exit code $($setup.ExitCode)" }
+          $app = Start-Process "$dest/music1516-desktop.exe" -PassThru
+          try {
+            for ($i=0; $i -lt 30; $i++) {
+              Start-Sleep -Seconds 1
+              $app.Refresh()
+              if ($app.HasExited) { throw 'Application exited prematurely' }
+              if ($app.MainWindowTitle -like '*1516音乐助手*') { return }
+            }
+            throw 'Application window did not open'
+          } finally {
+            if (!$app.HasExited) { $app.Kill() }
+          }
