@@ -210,31 +210,39 @@
         <p id="explain"></p>
         <div id="remote" hidden>
           <label
-            >服务地址<input
+            >服务地址 URL<input
               id="base"
               type="url"
-              placeholder="https://example.com/v1"
+              placeholder="https://newapi.1516.cloud/"
+              spellcheck="false"
               autocomplete="off"
               maxlength="500"
           /></label>
           <label
-            >模型名称<input
-              id="model"
-              placeholder="填写服务商提供的模型 ID"
-              maxlength="128"
-              autocomplete="off"
-          /></label>
-          <label
-            >API 密钥<input
+            >API Key<input
               id="key"
               type="password"
               autocomplete="off"
-              placeholder="本地模型可留空"
+              placeholder="粘贴密钥后自动获取模型"
               maxlength="1024"
           /></label>
-          <p>
-            密钥仅在当前页面内存中使用，刷新后清除。点击生成会将描述和设置直接发送给上述服务商，可能产生费用。只使用你信任的地址。
-          </p>
+          <div class="model-label">
+            <label id="modelLabel" for="modelSelect">作曲模型</label>
+            <button id="refreshModels" type="button">刷新列表</button>
+            <button id="toggleManual" type="button">手动输入</button>
+          </div>
+          <select id="modelSelect" aria-describedby="modelStatus" disabled></select>
+          <input
+            id="model"
+            placeholder="填写服务商提供的模型 ID"
+            maxlength="256"
+            autocomplete="off"
+            spellcheck="false"
+            hidden
+            disabled
+          />
+          <p id="modelStatus" role="status" aria-live="polite"></p>
+          <p id="modelPrivacy"></p>
         </div>
         <p class="danger" id="modelError" role="alert" hidden></p>
         <button class="primary" type="submit">应用设置</button>
@@ -296,8 +304,8 @@
       </p>
       <h3>让大模型写谱</h3>
       <p id="helpModel">
-        点击「模型设置」连接支持浏览器跨域访问的 Chat Completions
-        接口，也可以复制指令给大模型，再粘贴乐谱。没有密钥时，可直接用本地规则作曲。
+        在「模型设置」选择「连接大模型」，确认地址并粘贴 API Key，再从列表选择支持 Chat Completions
+        的对话模型。也可手动填写模型 ID、粘贴乐谱或用本地规则作曲。
       </p>
       <h3>保留你的作品</h3>
       <p id="helpWorks">

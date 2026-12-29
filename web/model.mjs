@@ -1,4 +1,4 @@
-// Only the chosen service receives the prompt. Credentials live in this page's memory.
+// Credentials live in this window's memory. The official site relays its own two API routes.
 export function instruction({ prompt, style, seconds, bpm, instrument, minor, drums }) {
   const settings = { style, bpm, instrument, minor, drums };
   return `请根据创作描述写一首原创器乐曲，不要模仿已有作品。只返回一个 JSON 对象，不带解释、代码围栏或其他字段。
@@ -11,7 +11,9 @@ instrument 从钢琴、吉他、合成器、电钢琴、八音盒选一个。dru
 ${prompt}`;
 }
 
-export function endpoint(value) {
+export const defaultService = 'https://newapi.1516.cloud/';
+
+function serviceUrl(value, suffix) {
   let url;
   try {
     url = new URL(value.trim());
@@ -28,11 +30,47 @@ export function endpoint(value) {
   ) {
     throw new Error('请使用 HTTPS 服务地址或本机地址，密钥请单独填写。');
   }
-  url.pathname = url.pathname.replace(/\/+$/, '');
-  if (!url.pathname.endsWith('/chat/completions')) {
-    url.pathname = (url.pathname === '/' ? '/v1' : url.pathname) + '/chat/completions';
-  }
+  const path = url.pathname.replace(/\/+$/, '');
+  const base = path ? path.replace(/\/(?:chat\/completions|models)$/, '') : '/v1';
+  url.pathname = base + suffix;
   return url.toString();
+}
+
+export const endpoint = (base) => serviceUrl(base, '/chat/completions');
+export const modelsEndpoint = (base) => serviceUrl(base, '/models');
+
+export function normalizeKey(value = '') {
+  const key = value
+    .trim()
+    .replace(/^Bearer(?:\s+|$)/i, '')
+    .trim();
+  if (key && /[^\x21-\x7e]/.test(key)) throw new Error('密钥包含空格或无效字符，请重新粘贴。');
+  return key;
+}
+
+export function modelIds(payload) {
+  const list = Array.isArray(payload) ? payload : (payload?.data ?? payload?.models);
+  const ids = new Set();
+  if (Array.isArray(list)) {
+    for (const row of list) {
+      const id = typeof row === 'string' ? row : (row?.id ?? row?.name);
+      if (typeof id !== 'string' || !id.trim() || id.length > 256 || /[\x00-\x1f\x7f]/.test(id))
+        continue;
+      ids.add(id.trim());
+    }
+  }
+  if (!ids.size) throw new Error('没有可用模型，请检查密钥权限或手动填写模型 ID。');
+  return [...ids].sort(new Intl.Collator('en', { numeric: true }).compare);
+}
+
+function browserAddress(url) {
+  // Only the official site has these two fixed same-origin routes. Never
+  // forward arbitrary provider URLs or third-party keys through 1516.
+  if (globalThis.location?.origin === 'https://www.1516.cloud') {
+    if (url === modelsEndpoint(defaultService)) return '/demo/music/api/v1/models';
+    if (url === endpoint(defaultService)) return '/demo/music/api/v1/chat/completions';
+  }
+  return url;
 }
 
 export function parseScore(text) {
@@ -58,28 +96,25 @@ export function parseScore(text) {
   return score;
 }
 
-export async function composeAI(settings, request, signal) {
-  const content = instruction(request);
-  const headers = { 'Content-Type': 'application/json' };
-  if (settings.key) headers.Authorization = `Bearer ${settings.key}`;
-  const url = endpoint(settings.base);
+async function modelRequest(url, secret, signal, body) {
+  const key = normalizeKey(secret);
+  const headers = {};
+  if (body) headers['Content-Type'] = 'application/json';
+  if (key) headers.Authorization = `Bearer ${key}`;
   let response;
   try {
-    response = await fetch(url, {
-      method: 'POST',
+    response = await fetch(browserAddress(url), {
+      method: body ? 'POST' : 'GET',
       headers,
       signal,
       redirect: 'error',
       credentials: 'omit',
       referrerPolicy: 'no-referrer',
-      body: JSON.stringify({
-        model: settings.model,
-        messages: [{ role: 'user', content }],
-        stream: false,
-      }),
+      cache: 'no-store',
+      body: body ? JSON.stringify(body) : undefined,
     });
   } catch (err) {
-    if (signal.aborted) throw err;
+    if (signal?.aborted) throw err;
     throw new Error('无法连接模型。请检查地址和跨域权限，或在模型设置中选择粘贴乐谱。');
   }
   if (!response.ok) {
@@ -87,6 +122,22 @@ export async function composeAI(settings, request, signal) {
     if (response.status === 429) throw new Error('模型请求受限，请检查额度或稍后重试。');
     throw new Error(`模型服务返回 ${response.status}，请检查地址和模型名称。`);
   }
-  const answer = await response.json().catch(() => null);
+  const data = await response.json().catch(() => null);
+  if (data?.error != null || data?.success === false || data?.object === 'error') {
+    throw new Error('模型服务拒绝请求，请检查地址、密钥和权限。');
+  }
+  return data;
+}
+
+export async function listModels({ base, key }, signal) {
+  return modelIds(await modelRequest(modelsEndpoint(base), key, signal));
+}
+
+export async function composeAI(settings, request, signal) {
+  const answer = await modelRequest(endpoint(settings.base), settings.key, signal, {
+    model: settings.model,
+    messages: [{ role: 'user', content: instruction(request) }],
+    stream: false,
+  });
   return parseScore(answer?.choices?.[0]?.message?.content);
 }

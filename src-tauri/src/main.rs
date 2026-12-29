@@ -7,14 +7,43 @@ mod media;
 mod model;
 
 use media::{render_music, save_music};
-use model::compose_music;
+use model::{compose_music, list_models};
 use tauri::{WebviewUrl, WebviewWindowBuilder};
+
+// Exercise the actual WebView -> Rust -> HTTP path in both desktop CI jobs.
+#[cfg(feature = "smoke-test")]
+fn test_models_service() -> std::io::Result<String> {
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+    let server = TcpListener::bind(("127.0.0.1", 0))?;
+    let url = format!("http://{}", server.local_addr()?);
+    std::thread::spawn(move || {
+        let (mut socket, _) = server.accept().unwrap();
+        let mut lines = BufReader::new(&socket).lines().map_while(Result::ok);
+        assert_eq!(lines.next().as_deref(), Some("GET /v1/models HTTP/1.1"));
+        assert!(
+            lines
+                .take_while(|line| !line.is_empty())
+                .any(|line| line.eq_ignore_ascii_case("authorization: Bearer test-picker"))
+        );
+        let body = r#"{"data":[{"id":"chat-a"},{"id":"chat-b"}]}"#;
+        write!(
+            socket,
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )
+        .unwrap();
+    });
+    Ok(url)
+}
 
 #[cfg(feature = "smoke-test")]
 #[tauri::command]
 fn smoke_done(app: tauri::AppHandle, error: String) {
     if error.is_empty() {
-        println!("PASS: bundled UI, native preview, 15s composition, library and export menu");
+        println!(
+            "PASS: bundled UI, model picker, native preview, 15s composition, library and export menu"
+        );
         app.exit(0);
     } else {
         eprintln!("Desktop test failed: {error}");
@@ -40,7 +69,8 @@ fn main() {
             .invoke_handler(tauri::generate_handler![
                 render_music,
                 save_music,
-                compose_music
+                compose_music,
+                list_models
             ])
     };
     #[cfg(feature = "smoke-test")]
@@ -48,6 +78,7 @@ fn main() {
         render_music,
         save_music,
         compose_music,
+        list_models,
         smoke_done
     ]);
     builder
@@ -72,6 +103,10 @@ fn main() {
                 });
                 window
                     .incognito(true)
+                    .initialization_script(format!(
+                        "window.testService = '{}';",
+                        test_models_service()?
+                    ))
                     .initialization_script(include_str!("../../tests/desktop-smoke.js"))
             };
             window.build()?;

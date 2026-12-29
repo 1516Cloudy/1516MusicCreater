@@ -1,7 +1,16 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { composeAI, endpoint, instruction, parseScore } from '../web/model.mjs';
+import {
+  composeAI,
+  endpoint,
+  instruction,
+  listModels,
+  modelIds,
+  modelsEndpoint,
+  normalizeKey,
+  parseScore,
+} from '../web/model.mjs';
 
 // Reuse a score also checked by the Rust engine's validate_examples test.
 const [score] = JSON.parse(readFileSync(new URL('../web/examples.json', import.meta.url), 'utf8'));
@@ -35,6 +44,24 @@ test('正常化根地址、已有 API 前缀和本机地址，重复保存不会
   }
 });
 
+test('从根地址、版本前缀或完整接口地址切换模型列表和对话接口', () => {
+  for (const [base, prefix] of [
+    [' https://newapi.1516.cloud/ ', 'https://newapi.1516.cloud/v1'],
+    ['https://music.example/v1', 'https://music.example/v1'],
+    ['https://music.example/v1/models/', 'https://music.example/v1'],
+    ['https://music.example/v1/chat/completions', 'https://music.example/v1'],
+    ['https://music.example/proxy/v2///', 'https://music.example/proxy/v2'],
+    ['http://127.0.0.1:8080/api/v1/models', 'http://127.0.0.1:8080/api/v1'],
+  ]) {
+    const models = `${prefix}/models`;
+    const chat = `${prefix}/chat/completions`;
+    for (const url of [base, models, chat]) {
+      assert.equal(modelsEndpoint(url), models);
+      assert.equal(endpoint(url), chat);
+    }
+  }
+});
+
 test('拒绝非本机明文地址、非 HTTP 协议和夹带凭据或参数的 URL，且不会发起请求', async (t) => {
   const fetch = t.mock.method(globalThis, 'fetch', success);
   for (const base of [
@@ -52,8 +79,101 @@ test('拒绝非本机明文地址、非 HTTP 协议和夹带凭据或参数的 U
       composeAI({ ...settings, base }, request, new AbortController().signal),
       /服务地址/,
     );
+    await assert.rejects(
+      listModels({ ...settings, base }, new AbortController().signal),
+      /服务地址/,
+    );
   }
   assert.equal(fetch.mock.callCount(), 0);
+});
+
+test('去除粘贴密钥时带入的空格和 Bearer 前缀', () => {
+  assert.equal(normalizeKey(' Bearer sk-test '), 'sk-test');
+  assert.equal(normalizeKey('bearer sk-test'), 'sk-test');
+  assert.equal(normalizeKey(' sk-test '), 'sk-test');
+  assert.equal(normalizeKey('   '), '');
+  assert.throws(() => normalizeKey('sk-test\r\nX-Other: value'), /密钥/);
+});
+
+test('兼容 data、models 和直接返回的字符串列表，去重并丢弃无效模型', () => {
+  for (const payload of [
+    { data: [{ id: 'b' }, { id: 'a' }, { id: 'a' }, { id: '' }, { id: 1 }, {}, null] },
+    { models: [{ name: 'a' }, { name: 'b' }, { name: 'b' }, { name: '  ' }] },
+    ['b', 'a', ' b ', '', ' ', null, 2, false, 'bad\nid', 'x'.repeat(1024)],
+  ]) {
+    assert.deepEqual(modelIds(payload).sort(), ['a', 'b']);
+  }
+  for (const payload of [null, {}, [], { data: [] }, { models: [null, {}, { name: '  ' }] }]) {
+    assert.throws(() => modelIds(payload));
+  }
+});
+
+test('仅用地址和密钥即可直接读取模型列表，密钥只出现在鉴权头中', async (t) => {
+  const fetch = t.mock.method(globalThis, 'fetch', () =>
+    Response.json({ data: [{ id: 'b' }, { id: 'a' }, { id: 'a' }] }),
+  );
+  const { signal } = new AbortController();
+  const base = 'https://newapi.1516.cloud/';
+  const models = await listModels({ base, key: ` Bearer ${settings.key} ` }, signal);
+  assert.deepEqual(models.sort(), ['a', 'b']);
+  assert.equal(fetch.mock.callCount(), 1);
+  const [url, init] = fetch.mock.calls[0].arguments;
+  assert.equal(url, 'https://newapi.1516.cloud/v1/models');
+  assert.equal(init.method ?? 'GET', 'GET');
+  assert.equal(init.body, undefined);
+  assert.equal(init.signal, signal);
+  assert.equal(init.redirect, 'error');
+  assert.equal(init.credentials, 'omit');
+  assert.equal(init.referrerPolicy, 'no-referrer');
+  assert.equal(init.cache, 'no-store');
+  assert.equal(new Headers(init.headers).get('authorization'), `Bearer ${settings.key}`);
+});
+
+test('官网只代理指定的模型列表地址，第三方地址和自定义路径保持直连', async (t) => {
+  const fetch = t.mock.method(globalThis, 'fetch', () => Response.json(['model']));
+  const { signal } = new AbortController();
+  globalThis.location = { origin: 'https://www.1516.cloud' };
+  t.after(() => delete globalThis.location);
+  for (const [base, expected] of [
+    ['https://newapi.1516.cloud/', '/demo/music/api/v1/models'],
+    ['https://newapi.1516.cloud/custom/v1', 'https://newapi.1516.cloud/custom/v1/models'],
+    ['https://newapi.1516.cloud.example/', 'https://newapi.1516.cloud.example/v1/models'],
+    [settings.base, 'https://music.example/v1/models'],
+  ]) {
+    await listModels({ base, key: settings.key }, signal);
+    assert.equal(fetch.mock.calls.at(-1).arguments[0], expected);
+  }
+  assert.equal(fetch.mock.callCount(), 4);
+});
+
+test('本机无密钥读取模型时省略鉴权头', async (t) => {
+  const fetch = t.mock.method(globalThis, 'fetch', () => Response.json(['local-model']));
+  const { signal } = new AbortController();
+  const models = await listModels({ base: 'http://localhost:11434', key: '' }, signal);
+  assert.deepEqual(models, ['local-model']);
+  const [url, init] = fetch.mock.calls[0].arguments;
+  assert.equal(url, 'http://localhost:11434/v1/models');
+  assert.equal(new Headers(init.headers).has('authorization'), false);
+});
+
+test('模型列表请求失败、非 JSON 或缺少模型时不回显原文或密钥', async (t) => {
+  const detail = `private-server-detail ${settings.key}`;
+  const { signal } = new AbortController();
+  const fetch = t.mock.method(globalThis, 'fetch');
+  for (const response of [
+    ...[401, 403, 429, 503].map((status) => () => new Response(detail, { status })),
+    () => new Response(`<html>${detail}</html>`),
+    () => Response.json({ data: [], error: detail }),
+    () => Response.json({ data: [{ id: 'ignored' }], success: false, message: detail }),
+    () => Promise.reject(new Error(detail)),
+  ]) {
+    fetch.mock.mockImplementation(response);
+    await assert.rejects(listModels(settings, signal), (err) => {
+      assert.ok(!err.message.includes(settings.key));
+      assert.ok(!err.message.includes('private-server-detail'));
+      return true;
+    });
+  }
 });
 
 test('提示词保留用户明确关闭的鼓点、小调选项，不附带模型密钥', () => {

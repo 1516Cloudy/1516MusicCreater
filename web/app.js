@@ -1,5 +1,15 @@
 import { icon } from './icons.js';
-import { composeAI, endpoint, instruction, parseScore } from './model.mjs';
+import {
+  composeAI,
+  defaultService,
+  endpoint,
+  instruction,
+  listModels,
+  modelIds,
+  modelsEndpoint,
+  normalizeKey,
+  parseScore,
+} from './model.mjs';
 
 const $ = (id) => document.getElementById(id);
 const audio = $('audio');
@@ -287,7 +297,8 @@ function list() {
   displayPlay();
 }
 function removeSong(song) {
-  $('removeText').textContent = `从${desktop ? '桌面作品库' : '当前浏览器'}中删除《${song.title}》？删除后无法恢复。`;
+  $('removeText').textContent =
+    `从${desktop ? '桌面作品库' : '当前浏览器'}中删除《${song.title}》？删除后无法恢复。`;
   $('confirmRemove').onclick = async () => {
     $('remove').close();
     await changeWorks((items) => items.filter((s) => s.id !== song.id));
@@ -531,12 +542,14 @@ async function generate(manual = false) {
     let score;
     if (mode === 'api') {
       score = desktop
-        ? parseScore(await native('compose_music', {
-            address: settings.base,
-            model: settings.model,
-            key: settings.key,
-            content: instruction(form),
-          }))
+        ? parseScore(
+            await native('compose_music', {
+              address: settings.base,
+              model: settings.model,
+              key: settings.key,
+              content: instruction(form),
+            }),
+          )
         : await composeAI(settings, form, controller.signal);
       score.style = form.style;
     }
@@ -579,53 +592,153 @@ async function generate(manual = false) {
       settings.engine === 'paste' ? '获取作曲指令' : '生成音乐';
   }
 }
+let modelTimer, modelLookup;
+const picker = $('modelSelect');
+function cancelLookup() {
+  clearTimeout(modelTimer);
+  modelLookup?.abort();
+  modelLookup = null;
+  $('refreshModels').disabled = false;
+}
+function showModels(ids = [], selected = '') {
+  const placeholder = new Option(ids.length ? '请选择对话模型' : '暂未获取模型', '');
+  placeholder.disabled = true;
+  picker.replaceChildren(placeholder, ...ids.map((id) => new Option(id, id)));
+  picker.value = ids.includes(selected) ? selected : ids.length === 1 ? ids[0] : '';
+  picker.disabled = !ids.length;
+  $('modelStatus').classList.remove('danger');
+  $('modelStatus').textContent = ids.length
+    ? `已获取 ${ids.length} 个模型，请选用支持 Chat Completions 的对话模型。`
+    : '输入密钥后自动获取列表。免密钥服务可点「刷新列表」。';
+}
+function modelMode(manual) {
+  picker.hidden = manual;
+  $('model').hidden = !manual;
+  $('model').disabled = !manual;
+  $('modelLabel').htmlFor = manual ? 'model' : 'modelSelect';
+  $('modelStatus').hidden = $('refreshModels').hidden = manual;
+  $('toggleManual').textContent = manual ? '从列表选择' : '手动输入';
+  errorAt('modelError');
+}
+function serviceConfig() {
+  const service = $('base').value.trim();
+  const base = endpoint(service);
+  const key = normalizeKey($('key').value);
+  if (key && settings.key === key && settings.base !== base && !keyEdited) {
+    $('key').value = '';
+    throw new Error('服务地址已更改，请重新填写密钥。');
+  }
+  return { service, base, key };
+}
+async function refreshModels() {
+  cancelLookup();
+  if (!$('settings').open || $('engine').value !== 'api' || picker.hidden) return;
+  errorAt('modelError');
+  const controller = (modelLookup = new AbortController());
+  const timeout = setTimeout(() => controller.abort(), 20000);
+  $('refreshModels').disabled = true;
+  $('modelStatus').classList.remove('danger');
+  $('modelStatus').textContent = '正在获取模型列表…';
+  try {
+    const { base, key } = serviceConfig();
+    const ids = desktop
+      ? modelIds(await native('list_models', { address: modelsEndpoint(base), key }))
+      : await listModels({ base, key }, controller.signal);
+    // A native request can finish after the dialog was closed or credentials changed.
+    if (controller !== modelLookup) return;
+    if (controller.signal.aborted) throw new Error('请求超时');
+    showModels(ids, picker.value);
+  } catch (err) {
+    if (controller !== modelLookup) return;
+    showModels();
+    $('modelStatus').classList.add('danger');
+    $('modelStatus').textContent = controller.signal.aborted
+      ? '获取模型超时，请刷新列表或手动输入。'
+      : err.message;
+  } finally {
+    clearTimeout(timeout);
+    if (controller === modelLookup) cancelLookup();
+  }
+}
+function queueLookup() {
+  if (!picker.hidden && picker.disabled && $('key').value.trim() && $('engine').value === 'api')
+    modelTimer = setTimeout(refreshModels, 600);
+}
 function engineUI() {
+  cancelLookup();
   const method = $('engine').value;
   $('remote').hidden = method !== 'api';
-  for (const id of ['base', 'model', 'key']) $(id).disabled = method !== 'api';
+  for (const id of ['base', 'key']) $(id).disabled = method !== 'api';
   $('explain').textContent = {
     local: '按描述中的节奏、情绪和乐器关键词在本机编曲，无需调用大模型。',
-    api: desktop
-      ? '桌面版直接连接兼容 Chat Completions 的模型。填写 HTTPS 接口或本机服务地址。'
-      : '用兼容 Chat Completions 的大模型生成旋律与和弦。填写接口基础地址或完整地址，需允许浏览器跨域访问。',
+    api: '请先确认服务地址，再填写密钥。模型负责写谱，音乐由本机合成。',
     paste: '在创作区获取指令，复制到你常用的大模型，再把回答粘贴回来。本页不需要 API 密钥。',
   }[method];
+  $('modelPrivacy').textContent =
+    (desktop
+      ? '桌面版直连所填服务。'
+      : location.origin === 'https://www.1516.cloud'
+        ? '默认服务由官网转发，其他服务由浏览器直连。'
+        : '浏览器直连所填服务，需允许跨域访问。') +
+    '密钥只在当前窗口内存中保留。点击生成时会发送描述和参数，可能产生费用。';
   errorAt('modelError');
+  queueLookup();
 }
 let keyEdited = false;
 function openDialog(id, connect = false) {
   if (id === 'settings') {
     $('engine').value = connect ? 'api' : settings.engine;
     keyEdited = false;
-    for (const k of ['base', 'model', 'key']) $(k).value = settings[k] || '';
+    $('base').value = settings.service || defaultService;
+    $('key').value = settings.key || '';
+    $('model').value = settings.manual ? settings.model : '';
+    showModels(settings.models, settings.model);
+    modelMode(!!settings.manual);
     engineUI();
   }
   $(id).showModal();
 }
 $('base').oninput = () => {
-  $('key').value = '';
+  cancelLookup();
+  $('key').value = $('model').value = '';
   keyEdited = false;
+  showModels();
+  modelMode(false);
 };
 $('key').oninput = () => {
+  cancelLookup();
   keyEdited = true;
+  errorAt('modelError');
+  showModels();
+  queueLookup();
 };
+$('refreshModels').onclick = refreshModels;
+$('toggleManual').onclick = () => {
+  cancelLookup();
+  modelMode(!picker.hidden);
+  if (picker.hidden) {
+    if (!$('model').value) $('model').value = picker.value;
+    $('model').focus();
+  } else if (picker.disabled) {
+    showModels();
+    queueLookup();
+  } else picker.focus();
+};
+picker.onchange = () => errorAt('modelError');
 $('modelForm').onsubmit = (e) => {
   e.preventDefault();
   const engine = $('engine').value,
     config = { engine };
   if (engine === 'api') {
     try {
-      config.base = endpoint($('base').value);
+      Object.assign(config, serviceConfig());
     } catch (err) {
       return errorAt('modelError', err.message);
     }
-    config.model = $('model').value.trim();
-    config.key = $('key').value.trim();
-    if (config.key && !keyEdited && settings.base && settings.base !== config.base) {
-      $('key').value = '';
-      return errorAt('modelError', '服务地址已更改，请重新填写密钥。');
-    }
-    if (!config.model) return errorAt('modelError', '请填写模型名称。');
+    config.manual = picker.hidden;
+    config.model = config.manual ? $('model').value.trim() : picker.value;
+    if (!config.model) return errorAt('modelError', '请选择模型或手动输入模型 ID。');
+    if (!config.manual) config.models = Array.from(picker.options, (o) => o.value).filter(Boolean);
   }
   settings = config;
   $('changeEngine').textContent = engine === 'local' ? '连接大模型' : '切换';
@@ -638,6 +751,8 @@ $('modelForm').onsubmit = (e) => {
   errorAt('error');
 };
 $('settings').onclose = () => {
+  cancelLookup();
+  showModels();
   $('key').value = '';
 };
 $('engine').onchange = engineUI;
@@ -686,8 +801,8 @@ if (desktop) {
   $('storageNote').textContent = '作品保存在这台电脑的桌面作品库中。请及时导出备份。';
   $('download').querySelector('h2').textContent = '另存作品';
   $('export').lastChild.textContent = '另存为';
-  $('helpModel').textContent = '点击「模型设置」直接连接兼容 Chat Completions 的接口，也可以复制指令并粘贴大模型返回的乐谱。本地作曲支持离线使用。';
-  $('helpWorks').textContent = '作品保存在桌面作品库，与网页版分开存放。按 ⌘S 或 Ctrl+S 导出 WAV、分轨 MIDI 或 JSON 乐谱。重新导入乐谱时请选好时长。当前版本不合成人声。';
+  $('helpWorks').textContent =
+    '作品保存在桌面作品库，与网页版分开存放。按 ⌘S 或 Ctrl+S 导出 WAV、分轨 MIDI 或 JSON 乐谱。重新导入乐谱时请选好时长。当前版本不合成人声。';
   window.addEventListener('keydown', (e) => {
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
       e.preventDefault();

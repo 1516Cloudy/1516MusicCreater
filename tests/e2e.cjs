@@ -5,12 +5,27 @@ const assert = require('node:assert/strict');
 const { readFile } = require('node:fs/promises');
 const path = require('node:path');
 const url = process.argv[2] || 'http://127.0.0.1:1521/';
+const defaultService = 'https://newapi.1516.cloud/';
 const fakeOrigin = 'https://music-e2e.invalid';
 const fakeKey = 'e2e-test-key-' + require('node:crypto').randomUUID();
 const issues = [];
 const ok = (message) => console.log('PASS', message);
 const title = '松林深处验收曲';
 const mockName = 'e2e-chat-model';
+async function blockLiveModels(page) {
+  // Page-level mocks take precedence. Block all other model traffic, even if
+  // the app accidentally requests the default service or its same-origin proxy.
+  await page.context().route(
+    (target) =>
+      target.origin + '/' === defaultService ||
+      target.hostname.endsWith('music-e2e.invalid') ||
+      /\/(?:models|chat\/completions)\/?$/.test(target.pathname),
+    (route) => {
+      issues.push('Unexpected model request blocked');
+      return route.abort();
+    },
+  );
+}
 function bind(page) {
   page.setDefaultTimeout(16000);
   page.setDefaultNavigationTimeout(45000);
@@ -279,7 +294,10 @@ async function desktop(page) {
   ok(
     'Manual mode instruction, invalid input rejection, fenced example score import, exact JSON round trip',
   );
-  const requests = [];
+  const requests = [],
+    modelRequests = [];
+  const firstModel = 'a-first-model';
+  const refreshedModel = 'a-refreshed-model';
   const fixture = { ...examples[0], bpm: 113 };
   const bars = {
     ...fixture,
@@ -290,9 +308,18 @@ async function desktop(page) {
     const headers = {
       'Access-Control-Allow-Origin': '*',
       'Access-Control-Allow-Headers': 'authorization,content-type',
-      'Access-Control-Allow-Methods': 'OPTIONS, POST',
+      'Access-Control-Allow-Methods': 'OPTIONS, GET, POST',
     };
     if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+    if (req.method() === 'GET') {
+      modelRequests.push(req);
+      const otherModel = modelRequests.length === 1 ? firstModel : refreshedModel;
+      return route.fulfill({
+        status: 200,
+        headers,
+        json: { data: [{ id: otherModel }, { id: mockName }, { id: mockName }, {}] },
+      });
+    }
     requests.push({
       url: req.url(),
       method: req.method(),
@@ -322,14 +349,41 @@ async function desktop(page) {
   });
   await page.click('.settings-btn');
   await page.selectOption('#engine', 'api');
+  assert.equal(await page.inputValue('#base'), defaultService);
+  assert.equal(await page.inputValue('#key'), '');
+  assert.ok(await page.isVisible('#modelSelect'));
+  assert.ok(await page.isHidden('#model'));
   await page.fill('#base', 'http://music-e2e.invalid/v1');
+  await page.click('#toggleManual');
   await page.fill('#model', mockName);
   await page.click('#modelForm .primary');
   await page.locator('#modelError').waitFor();
   assert.match(await page.textContent('#modelError'), /HTTPS/);
-  await page.fill('#base', fakeOrigin + '/v1');
+  await page.fill('#base', fakeOrigin + '/');
+  if (await page.isVisible('#model')) await page.click('#toggleManual');
+  assert.equal(modelRequests.length, 0);
   await page.fill('#key', fakeKey);
+  const option = (id) => page.locator(`#modelSelect option[value="${id}"]`);
+  await option(firstModel).waitFor({ state: 'attached' });
+  assert.equal(modelRequests.length, 1);
+  assert.equal(await option(mockName).count(), 1);
+  assert.ok((await page.innerText('#modelStatus')).trim());
+  await page.selectOption('#modelSelect', firstModel);
+  await page.click('#refreshModels');
+  await option(refreshedModel).waitFor({ state: 'attached' });
+  assert.equal(await option(firstModel).count(), 0);
+  assert.equal(modelRequests.length, 2);
+  for (const req of modelRequests) {
+    assert.equal(req.url(), fakeOrigin + '/v1/models');
+    assert.equal(req.headers().authorization, 'Bearer ' + fakeKey);
+    assert.equal(req.postData(), null);
+  }
+  await page.selectOption('#modelSelect', refreshedModel);
+  await page.selectOption('#modelSelect', mockName);
+  assert.equal(await page.inputValue('#modelSelect'), mockName);
   await page.click('#modelForm .primary');
+  assert.equal(await page.textContent('#engineHint'), mockName);
+  ok('Automatic authenticated model lookup, deduplication, refresh and model selection');
   const apiTitle = '星光散步';
   await page.fill('#prompt', apiTitle);
   await page.click('#generate');
@@ -362,7 +416,13 @@ async function desktop(page) {
     '',
     'Credentials must be cleared upon switching hosts',
   );
-  await page.click('#settings [data-close]');
+  assert.equal(await option(mockName).count(), 0);
+  assert.equal(await option(refreshedModel).count(), 0);
+  if (await page.isHidden('#model')) await page.click('#toggleManual');
+  await page.fill('#model', 'manual-fallback');
+  await page.click('#modelForm .primary');
+  assert.equal(await page.textContent('#engineHint'), 'manual-fallback');
+  ok('Changing hosts clears credentials and model choices, manual model entry remains available');
   await openPage(page, true);
   await track(page, apiTitle, 15, false);
   assert.equal(await page.textContent('#engineName'), '本地作曲');
@@ -494,6 +554,7 @@ async function mobile(page) {
   ]);
   pages.forEach(bind);
   try {
+    await Promise.all(pages.map(blockLiveModels));
     const results = await Promise.allSettled([desktop(pages[0]), mobile(pages[1])]);
     for (const [index, result] of results.entries()) {
       if (result.status === 'rejected') {

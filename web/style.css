@@ -856,6 +856,38 @@ dialog small,
 dialog p {
   margin: 11px 0 17px;
 }
+.model-label {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.model-label label {
+  margin: 0 auto 0 0;
+}
+.model-label button {
+  font-size: 13px;
+  color: var(--lime);
+  min-height: 26px;
+}
+.model-label button:hover {
+  text-decoration: underline;
+}
+#modelSelect {
+  text-overflow: ellipsis;
+}
+#modelSelect:disabled {
+  color: var(--muted);
+  opacity: 1;
+}
+#modelStatus,
+#modelPrivacy {
+  margin: 8px 0 0;
+  font-size: 13px;
+  line-height: 1.6;
+}
+#modelPrivacy {
+  color: var(--muted);
+}
 .danger,
 #error {
   color: #ffad9c;
