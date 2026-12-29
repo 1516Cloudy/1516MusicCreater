@@ -24,6 +24,10 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      - name: Match Windows tests to the packaged x64 target
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: '"CARGO_BUILD_TARGET=x86_64-pc-windows-msvc" >> $env:GITHUB_ENV'
       - run: npm ci
       - run: cargo test --locked
       - run: node --test tests/model.test.mjs

@@ -18,7 +18,9 @@ fn smoke_done(app: tauri::AppHandle, error: String) {
         app.exit(0);
     } else {
         eprintln!("Desktop test failed: {error}");
-        app.exit(1);
+        // AppKit can return a clean exit status after a requested window shutdown.
+        // Fail the test process explicitly so CI never accepts a rejected assertion.
+        std::process::exit(1);
     }
 }
 
