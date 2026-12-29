@@ -1,0 +1,319 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#101112" />
+    <meta name="referrer" content="no-referrer" />
+    <title>1516音乐助手 · 音乐创作</title>
+    <link rel="icon" href="./logo.svg" />
+    <link rel="stylesheet" href="./style.css" />
+    <script type="module" src="./app.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="wrap bar">
+        <a class="brand" href="./"
+          ><img src="./logo.svg" width="35" height="35" alt="" />1516音乐助手</a
+        >
+        <nav aria-label="工作区">
+          <button id="createTab" aria-pressed="true"><i data-icon="wave"></i>音乐创作</button
+          ><button id="libraryTab" aria-pressed="false"><i data-icon="library"></i>我的作品</button>
+        </nav>
+        <div class="tools">
+          <button data-open="help" class="icon" aria-label="创作指南" title="创作指南">
+            <i data-icon="help"></i></button
+          ><button data-open="settings" class="button settings-btn">
+            <i data-icon="settings"></i>模型设置
+          </button>
+        </div>
+      </div>
+    </header>
+    <main class="wrap">
+      <form id="editor" class="panel editor">
+        <div class="switch modes" role="group" aria-label="创作模式">
+          <button type="button" id="simple" aria-pressed="true">
+            <i data-icon="spark"></i>灵感模式</button
+          ><button type="button" id="pro" aria-pressed="false">
+            <i data-icon="sliders"></i>专业模式
+          </button>
+        </div>
+        <div class="field" id="titleField" hidden>
+          <label for="songName">作品名称</label
+          ><input id="songName" maxlength="32" placeholder="留空时自动命名" />
+        </div>
+        <div class="field">
+          <div class="label">
+            <label for="prompt">创作描述</label
+            ><button type="button" id="dice" class="text-btn">
+              <i data-icon="dice"></i>换个灵感
+            </button>
+          </div>
+          <div class="prompt">
+            <textarea
+              id="prompt"
+              required
+              maxlength="500"
+              placeholder="描述画面、心情、乐器或节奏…"
+            >
+夏日傍晚，沿着海岸公路兜风。轻快的吉他，配上温暖的鼓点，像夕阳洒在海面上。</textarea>
+            <div><span id="counter"></span></div>
+          </div>
+        </div>
+        <div class="field">
+          <div class="label"><span>音乐风格</span></div>
+          <div class="styles" role="group" aria-label="音乐风格" id="styles"></div>
+        </div>
+        <div class="field" id="advanced" hidden>
+          <div class="pair">
+            <label
+              >主奏乐器<select id="instrument">
+                <option>钢琴</option>
+                <option selected>吉他</option>
+                <option>电钢琴</option>
+                <option>合成器</option>
+                <option>八音盒</option>
+              </select></label
+            ><label
+              >调式<select id="tonality">
+                <option value="major">大调</option>
+                <option value="minor">小调</option>
+              </select></label
+            >
+          </div>
+          <div class="label">
+            <label for="tempo">速度 <output id="tempoText">104 BPM</output></label
+            ><label class="check"><input id="drums" type="checkbox" checked />鼓点</label>
+          </div>
+          <input type="range" id="tempo" min="60" max="180" value="104" aria-label="速度 BPM" />
+        </div>
+        <div class="field">
+          <div class="label">生成时长</div>
+          <div class="switch lengths" role="group" id="lengths" aria-label="生成时长">
+            <button type="button" data-sec="15">15 秒</button
+            ><button type="button" data-sec="30" aria-pressed="true">30 秒</button
+            ><button type="button" data-sec="60">60 秒</button>
+          </div>
+        </div>
+        <div class="bottom">
+          <button type="button" class="engine" data-open="settings">
+            <i data-icon="chip"></i><span id="engineName">本地作曲</span
+            ><small id="engineHint">免密钥</small><span id="changeEngine">连接大模型</span
+            ><i data-icon="down"></i>
+          </button>
+          <button class="primary" id="generate" type="submit">
+            <i data-icon="wave"></i><span>生成音乐</span>
+          </button>
+          <p id="error" role="alert" hidden></p>
+        </div>
+      </form>
+      <div class="right">
+        <section class="panel player" id="player" aria-label="音乐播放器">
+          <div class="backdrop" id="backdrop"></div>
+          <div class="album">
+            <div class="sleeve">
+              <div class="vinyl"><span></span></div>
+              <img id="cover" src="./art/sunset.jpg" alt="" />
+            </div>
+            <div class="info">
+              <div class="eyebrow">
+                <i data-icon="wave"></i><span id="trackSource">灵感试听</span>
+              </div>
+              <h1 id="trackName">落日公路</h1>
+              <div id="meta" class="meta"></div>
+              <div class="actions">
+                <button class="button" id="reuse" disabled>
+                  <i data-icon="pencil"></i>套用灵感</button
+                ><button class="button" id="export" disabled>
+                  <i data-icon="download"></i>下载
+                </button>
+              </div>
+            </div>
+          </div>
+          <div class="seek">
+            <span id="elapsed">00:00</span>
+            <div class="wave">
+              <canvas id="waveform"></canvas
+              ><input
+                type="range"
+                id="seek"
+                disabled
+                min="0"
+                max="1000"
+                value="0"
+                aria-label="播放进度"
+              />
+            </div>
+            <span id="duration">00:30</span>
+          </div>
+          <div class="transport">
+            <div class="start">
+              <button
+                id="loop"
+                class="icon"
+                aria-pressed="false"
+                aria-label="单曲循环"
+                title="单曲循环"
+              >
+                <i data-icon="loop"></i>
+              </button>
+            </div>
+            <div class="center">
+              <button class="icon skip" id="prev" aria-label="上一首">
+                <i data-icon="prev"></i></button
+              ><button class="play" id="play" disabled aria-label="播放">
+                <i data-icon="play"></i></button
+              ><button class="icon skip" id="next" aria-label="下一首">
+                <i data-icon="next"></i>
+              </button>
+            </div>
+            <div class="volume">
+              <button id="mute" class="icon" aria-label="静音"><i data-icon="sound"></i></button
+              ><input id="volume" type="range" min="0" max="100" value="75" aria-label="音量" />
+            </div>
+          </div>
+          <audio id="audio" preload="auto"></audio>
+        </section>
+        <section class="panel collection" aria-label="曲库">
+          <div class="section-title">
+            <h2 id="collectionTitle">灵感曲库</h2>
+            <span id="total"></span><button class="text-btn" id="otherList" hidden></button>
+          </div>
+          <div id="libraryTools" hidden>
+            <input
+              type="search"
+              id="search"
+              placeholder="搜索作品名称、风格或描述"
+              aria-label="搜索作品"
+            />
+          </div>
+          <div id="tracks"></div>
+          <p id="storageNote" hidden>作品保存在当前浏览器中，清除网站数据前记得下载。</p>
+        </section>
+      </div>
+    </main>
+    <dialog id="settings">
+      <form id="modelForm">
+        <div class="dialog-head">
+          <h2>模型设置</h2>
+          <button type="button" class="icon" data-close aria-label="关闭">
+            <i data-icon="x"></i>
+          </button>
+        </div>
+        <label
+          >作曲方式<select id="engine">
+            <option value="local">本地作曲 · 免密钥</option>
+            <option value="api">连接大模型 · API</option>
+            <option value="paste">粘贴大模型乐谱</option>
+          </select></label
+        >
+        <p id="explain"></p>
+        <div id="remote" hidden>
+          <label
+            >服务地址<input
+              id="base"
+              type="url"
+              placeholder="https://example.com/v1"
+              autocomplete="off"
+              maxlength="500"
+          /></label>
+          <label
+            >模型名称<input
+              id="model"
+              placeholder="填写服务商提供的模型 ID"
+              maxlength="128"
+              autocomplete="off"
+          /></label>
+          <label
+            >API 密钥<input
+              id="key"
+              type="password"
+              autocomplete="off"
+              placeholder="本地模型可留空"
+              maxlength="1024"
+          /></label>
+          <p>
+            密钥仅在当前页面内存中使用，刷新后清除。点击生成会将描述和设置直接发送给上述服务商，可能产生费用。只使用你信任的地址。
+          </p>
+        </div>
+        <p class="danger" id="modelError" role="alert" hidden></p>
+        <button class="primary" type="submit">应用设置</button>
+      </form>
+    </dialog>
+    <dialog id="manual">
+      <form id="pasteForm">
+        <div class="dialog-head">
+          <h2>用大模型作曲</h2>
+          <button class="icon" type="button" data-close aria-label="关闭">
+            <i data-icon="x"></i>
+          </button>
+        </div>
+        <p>
+          把指令交给你常用的大模型，再把生成的 JSON
+          乐谱粘贴回来。也可粘贴已导出的乐谱。时长和专业模式参数以创作区为准。
+        </p>
+        <label>作曲指令<textarea id="instructions" rows="4" readonly></textarea></label
+        ><button type="button" id="copy" class="button"><i data-icon="copy"></i>复制指令</button>
+        <label
+          >模型回答<textarea
+            id="answer"
+            rows="6"
+            maxlength="24000"
+            required
+            placeholder="粘贴 JSON 乐谱…"
+          ></textarea>
+        </label>
+        <p class="danger" id="pasteError" role="alert" hidden></p>
+        <button class="primary" type="submit">生成并试听</button>
+      </form>
+    </dialog>
+    <dialog id="download">
+      <div class="dialog-head">
+        <h2>下载作品</h2>
+        <button class="icon" data-close aria-label="关闭"><i data-icon="x"></i></button>
+      </div>
+      <p id="exportName"></p>
+      <a id="wav" class="save"
+        ><i data-icon="wave"></i>WAV 音频<small>立体声 · 24 kHz</small><i data-icon="download"></i
+      ></a>
+      <a id="midi" class="save"
+        ><i data-icon="piano"></i>MIDI 乐谱<small>分轨 · 可继续编曲</small
+        ><i data-icon="download"></i
+      ></a>
+      <a id="json" class="save"
+        ><i data-icon="file"></i>JSON 乐谱<small>可修改后粘贴导入</small><i data-icon="download"></i
+      ></a>
+    </dialog>
+    <dialog id="help">
+      <div class="dialog-head">
+        <h2>创作指南</h2>
+        <button class="icon" data-close aria-label="关闭"><i data-icon="x"></i></button>
+      </div>
+      <h3>从画面写到声音</h3>
+      <p>
+        试试写下一个场景、心情和喜欢的乐器。灵感模式会根据描述选取参数。专业模式可指定速度、主奏、调式和鼓点。
+      </p>
+      <h3>让大模型写谱</h3>
+      <p>
+        点击「模型设置」连接支持浏览器跨域访问的 Chat Completions
+        接口，也可以复制指令给大模型，再粘贴乐谱。没有密钥时，可直接用本地规则作曲。
+      </p>
+      <h3>保留你的作品</h3>
+      <p>
+        当前版本创作器乐曲，不合成人声。作品存放在当前浏览器，下载 WAV 用于试听，或导出 MIDI
+        继续编曲。JSON 仅保存乐谱，重新导入时请选好时长。
+      </p>
+      <button class="primary" data-close>开始创作</button>
+    </dialog>
+    <dialog id="remove">
+      <div class="dialog-head">
+        <h2>删除作品</h2>
+        <button class="icon" data-close aria-label="关闭"><i data-icon="x"></i></button>
+      </div>
+      <p id="removeText"></p>
+      <button id="confirmRemove" class="primary">确认删除</button>
+    </dialog>
+    <div class="toast" id="toast" role="status" hidden></div>
+    <noscript>请启用 JavaScript 以使用本地作曲引擎。</noscript>
+  </body>
+</html>
