@@ -129,8 +129,10 @@ test('仅用地址和密钥即可直接读取模型列表，密钥只出现在�
   assert.equal(new Headers(init.headers).get('authorization'), `Bearer ${settings.key}`);
 });
 
-test('官网只代理指定的模型列表地址，第三方地址和自定义路径保持直连', async (t) => {
-  const fetch = t.mock.method(globalThis, 'fetch', () => Response.json(['model']));
+test('官网仅转发指定的模型列表和作曲接口，第三方地址和自定义路径保持直连', async (t) => {
+  const fetch = t.mock.method(globalThis, 'fetch', (_, init) =>
+    init.method === 'GET' ? Response.json(['model']) : success(),
+  );
   const { signal } = new AbortController();
   globalThis.location = { origin: 'https://www.1516.cloud' };
   t.after(() => delete globalThis.location);
@@ -142,8 +144,13 @@ test('官网只代理指定的模型列表地址，第三方地址和自定义�
   ]) {
     await listModels({ base, key: settings.key }, signal);
     assert.equal(fetch.mock.calls.at(-1).arguments[0], expected);
+    await composeAI({ ...settings, base }, request, signal);
+    assert.equal(
+      fetch.mock.calls.at(-1).arguments[0],
+      expected.replace(/models$/, 'chat/completions'),
+    );
   }
-  assert.equal(fetch.mock.callCount(), 4);
+  assert.equal(fetch.mock.callCount(), 8);
 });
 
 test('本机无密钥读取模型时省略鉴权头', async (t) => {

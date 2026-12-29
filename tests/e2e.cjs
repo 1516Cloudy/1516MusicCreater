@@ -531,6 +531,40 @@ async function mobile(page) {
   await page.tap('.settings-btn');
   await page.selectOption('#engine', 'api');
   await checkLayout(page);
+  const origin = new URL(page.url()).origin;
+  const modelsURL =
+    origin === 'https://www.1516.cloud'
+      ? origin + '/demo/music/api/v1/models'
+      : defaultService + 'v1/models';
+  const pending = page.waitForRequest((r) => r.url() === modelsURL && r.method() === 'GET');
+  const release = Promise.withResolvers();
+  const headers = {
+    'Access-Control-Allow-Origin': '*',
+    'Access-Control-Allow-Headers': 'authorization',
+  };
+  const received = [];
+  await page.route(modelsURL, async (route) => {
+    const req = route.request();
+    if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+    received.push(req.headers().authorization);
+    if (received.length === 1) {
+      await release.promise;
+      return route.fulfill({ headers, json: { data: [{ id: 'stale' }] } });
+    }
+    return route.fulfill({ headers, json: { data: [{ id: 'selected-chat' }] } });
+  });
+  await page.fill('#key', 'first-test-key');
+  await pending;
+  await page.fill('#key', 'Bearer ' + fakeKey);
+  await page.locator('#modelSelect option[value="selected-chat"]').waitFor({ state: 'attached' });
+  release.resolve();
+  assert.deepEqual(received, ['Bearer first-test-key', 'Bearer ' + fakeKey]);
+  assert.equal(await page.inputValue('#modelSelect'), 'selected-chat');
+  await page.setViewportSize({ width: 320, height: 700 });
+  await checkLayout(page);
+  await page.tap('#modelForm .primary');
+  assert.equal(await page.textContent('#engineHint'), 'selected-chat');
+  ok('Default provider, credential change during lookup, single model auto-selection');
   ok(
     'Touch mobile layout at 320/390/430px, professional mode, 15s generation and playback, library, model dialog',
   );
