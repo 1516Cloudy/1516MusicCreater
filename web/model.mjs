@@ -1,7 +1,16 @@
 // Credentials live in this window's memory. The official site relays its own two API routes.
-export function instruction({ prompt, style, seconds, bpm, instrument, minor, drums }) {
+export function instruction({
+  prompt,
+  style,
+  seconds,
+  bpm,
+  instrument,
+  minor,
+  drums,
+  lineLengths,
+}) {
   const settings = { style, bpm, instrument, minor, drums };
-  return `请根据创作描述写一首原创器乐曲，不要模仿已有作品。只返回一个 JSON 对象，不带解释、代码围栏或其他字段。
+  return `请根据创作描述写一首原创${lineLengths ? `歌曲的旋律和伴奏，每行字数为 ${lineLengths.join('、')}，主旋律适合人声演唱` : '器乐曲'}，不要模仿已有作品。只返回一个 JSON 对象，不带解释、代码围栏或其他字段。
 拍号为 4/4。写一个八小节主题，前后四小节呼应，第二句有发展。强拍尽量落在和弦音，注意呼吸和旋律走向。引擎会将它编排至 ${seconds} 秒并补上结尾。
 JSON 只含 bpm、style、key、minor、chords、melody、instrument、drums 八个字段，全部必填。
 bpm 为 60 至 180 的整数。style 从流行、民谣、电子、爵士、轻音乐、摇滚选一个。key 为主音音高类，C=0，C#=1，D=2，依次至 B=11。minor 是布尔值，true 为自然小调，false 为大调。
@@ -92,6 +101,9 @@ export function parseScore(text) {
     }
     score.melody = score.melody.flat();
   }
+  // Timing and lyrics are metadata, never part of executable score input.
+  delete score.lyrics;
+  delete score.lines;
   // The Rust engine validates all values before allocating audio buffers.
   return score;
 }
@@ -133,11 +145,14 @@ export async function listModels({ base, key }, signal) {
   return modelIds(await modelRequest(modelsEndpoint(base), key, signal));
 }
 
-export async function composeAI(settings, request, signal) {
+export async function chatText(settings, content, signal) {
   const answer = await modelRequest(endpoint(settings.base), settings.key, signal, {
     model: settings.model,
-    messages: [{ role: 'user', content: instruction(request) }],
+    messages: [{ role: 'user', content }],
     stream: false,
   });
-  return parseScore(answer?.choices?.[0]?.message?.content);
+  return answer?.choices?.[0]?.message?.content;
+}
+export async function composeAI(settings, request, signal) {
+  return parseScore(await chatText(settings, instruction(request), signal));
 }

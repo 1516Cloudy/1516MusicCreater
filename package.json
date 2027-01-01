@@ -5,7 +5,12 @@
   "scripts": {
     "desktop:dev": "tauri dev",
     "desktop:build": "tauri build",
-    "desktop:smoke": "cargo run --locked --manifest-path src-tauri/Cargo.toml --release --features smoke-test"
+    "desktop:smoke": "cargo run --locked --manifest-path src-tauri/Cargo.toml --release --features smoke-test",
+    "postinstall": "node scripts/voice-runtime.mjs"
   },
-  "devDependencies": { "@tauri-apps/cli": "2.12.4" }
+  "devDependencies": {
+    "@tauri-apps/cli": "2.12.4",
+    "onnxruntime-web": "1.22.0",
+    "pinyin-pro": "3.29.5"
+  }
 }

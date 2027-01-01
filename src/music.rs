@@ -3,7 +3,9 @@
 
 mod arrangement;
 mod midi;
+mod song;
 mod synth;
+mod vocal;
 
 #[cfg(test)]
 mod tests;
@@ -11,6 +13,7 @@ mod tests;
 use serde::{Deserialize, Serialize};
 
 pub use midi::midi;
+pub use song::{Song, song};
 pub use synth::wav;
 
 const STYLES: [&str; 6] = ["流行", "民谣", "电子", "爵士", "轻音乐", "摇滚"];

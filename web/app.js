@@ -1,5 +1,8 @@
+import { setupVocals } from './voice.mjs';
+import { deleteMix, loadMix, storeMix } from './songs.mjs';
 import { icon } from './icons.js';
 import {
+  chatText,
   composeAI,
   defaultService,
   endpoint,
@@ -55,14 +58,33 @@ async function native(command, args) {
     throw new Error(String(err));
   }
 }
-async function renderNative(input) {
+function packet(input, bytes) {
+  const json = new TextEncoder().encode(JSON.stringify(input));
+  const data = new Uint8Array(4 + json.length + bytes.byteLength);
+  new DataView(data.buffer).setUint32(0, json.length, true);
+  data.set(json, 4);
+  data.set(bytes, 4 + json.length);
+  return data;
+}
+async function renderNative(input, voice) {
+  if (voice) {
+    const pcm = new Uint8Array(voice.buffer, voice.byteOffset, voice.byteLength);
+    const bytes = await native('render_song', packet(input, pcm));
+    const size = new DataView(bytes).getUint32(0, true);
+    const { score, lines, wav, midi } = JSON.parse(
+      new TextDecoder().decode(new Uint8Array(bytes, 4, size)),
+    );
+    const start = 4 + size;
+    if (bytes.byteLength !== start + wav + midi) throw new Error('人声作品数据不完整。');
+    return { score, lines, wav: bytes.slice(start, start + wav), midi: bytes.slice(start + wav) };
+  }
   const bytes = await native('render_music', { input });
   const size = new DataView(bytes).getUint32(0, true);
   const score = JSON.parse(new TextDecoder().decode(new Uint8Array(bytes, 4, size)));
   return { score, wav: bytes.slice(4 + size) };
 }
-function render(input) {
-  if (desktop) return renderNative(input);
+function render(input, voice) {
+  if (desktop) return renderNative(input, voice);
   if (!worker) {
     worker = new Worker('./worker.js');
     worker.onmessage = ({ data }) => {
@@ -82,7 +104,7 @@ function render(input) {
   return new Promise((resolve, reject) => {
     const id = ++jobId;
     pending.set(id, { resolve, reject });
-    worker.postMessage({ id, input });
+    worker.postMessage({ id, input, voice });
   });
 }
 function toast(message) {
@@ -122,16 +144,19 @@ function readWorks() {
     )
   )
     throw new Error('作品格式错误');
-  return items;
+  return [...works.filter((song) => temporary.has(song.id)), ...items];
 }
+const temporary = new Map();
+const temporaryNote = '人声混音保存失败，标有「临时」的作品仅在此窗口保留，请及时导出。';
+let storageNote;
 function useMemory() {
   storageAvailable = false;
   $('storageNote').textContent = '无法访问作品存储，修改仅在当前窗口生效，请及时导出。';
   toast($('storageNote').textContent);
 }
 // Merge against the latest saved list while holding a lock shared by same-origin tabs.
-async function changeWorks(update) {
-  const save = () => {
+async function changeWorks(update, removed) {
+  const save = async () => {
     if (storageAvailable) {
       try {
         works = readWorks();
@@ -139,17 +164,58 @@ async function changeWorks(update) {
         useMemory();
       }
     }
-    works = update(works);
+    const next = update(works);
     if (storageAvailable) {
+      const persist = (list) =>
+        localStorage.setItem(storageKey, JSON.stringify(list.filter((s) => !temporary.has(s.id))));
       try {
-        localStorage.setItem(storageKey, JSON.stringify(works));
+        persist(next);
       } catch {
         useMemory();
       }
+      if (storageAvailable && removed?.lyrics && !temporary.has(removed.id)) {
+        try {
+          await deleteMix(removed.id);
+        } catch {
+          // Keep the index entry so the user can retry deleting the audio.
+          persist(works);
+          throw new Error('人声混音删除失败，请检查本地存储权限后重试。');
+        }
+      }
     }
+    works = next;
+    if (removed) temporary.delete(removed.id);
     return storageAvailable;
   };
   return navigator.locks && storageAvailable ? navigator.locks.request(storageKey, save) : save();
+}
+async function addSong(song, data) {
+  const prepend = (items) => [song, ...items];
+  if (!song.lyrics) return changeWorks(prepend);
+  const mix = { wav: data.wav, midi: data.midi };
+  if (storageAvailable) {
+    try {
+      await storeMix(song.id, mix);
+    } catch {
+      temporary.set(song.id, mix);
+      works = prepend(works);
+      toast(temporaryNote);
+      return false;
+    }
+    if (await changeWorks(prepend)) return true;
+    // Index write failed. Avoid leaving an unreachable copy on disk.
+    await deleteMix(song.id).catch(() => toast('作品索引保存失败，本地可能仍留有混音文件。'));
+  } else {
+    works = prepend(works);
+    toast($('storageNote').textContent);
+  }
+  temporary.set(song.id, mix);
+  return false;
+}
+async function songFiles(song) {
+  if (song.id === current?.id && files) return files;
+  if (song.lyrics) return temporary.get(song.id) ?? loadMix(song.id);
+  return render({ score: song.score, seconds: song.seconds });
 }
 function syncPlayer() {
   if (!works.length) showWorks = false;
@@ -165,6 +231,7 @@ function syncPlayer() {
       if (playbackUrl) URL.revokeObjectURL(playbackUrl);
       current = files = peaks = playbackUrl = null;
       currentQueue = [];
+      showLyrics();
       $('trackSource').textContent = '等待创作';
       $('trackName').textContent = '还没有作品';
       $('meta').textContent = '';
@@ -199,6 +266,7 @@ function setLibrary(value) {
   library = value;
   showWorks = library || !!works.length;
   $('editor').hidden = library;
+  vocals.library(library);
   document.querySelector('main').classList.toggle('library', library);
   pressed($('createTab'), !library);
   pressed($('libraryTab'), library);
@@ -225,8 +293,13 @@ function reuse(song) {
   $('tonality').value = minor ? 'minor' : 'major';
   select('lengths', document.querySelector(`[data-sec="${song.seconds}"]`));
   setMode(true);
+  vocals.reuse(song);
   $('editor').scrollIntoView({ block: 'nearest' });
-  toast('已套用作品描述与编曲参数，可修改后生成新曲。');
+  toast(
+    song.lyrics
+      ? '已套用歌词与编曲参数，请确认演唱音色。'
+      : '已套用作品描述与编曲参数，可修改后生成新曲。',
+  );
 }
 function rowButton(name, title, action, className = 'icon') {
   const button = document.createElement('button');
@@ -239,13 +312,20 @@ function rowButton(name, title, action, className = 'icon') {
 }
 function list() {
   const mine = library || showWorks;
+  storageNote ??= $('storageNote').textContent;
+  if (storageAvailable) $('storageNote').textContent = temporary.size ? temporaryNote : storageNote;
   $('libraryTools').hidden = $('storageNote').hidden = !library;
   $('collectionTitle').textContent = library ? '我的作品' : mine ? '最近创作' : '灵感曲库';
   $('otherList').hidden = library || !works.length;
   $('otherList').textContent = mine ? '查看灵感曲库' : '查看最近创作';
   const q = $('search').value.trim().toLowerCase();
   const queue = library
-    ? works.filter((s) => [s.title, s.prompt, s.score.style].join(' ').toLowerCase().includes(q))
+    ? works.filter((s) =>
+        [s.title, s.prompt, s.score.style, s.lyrics, s.lyrics ? '人声' : '']
+          .join(' ')
+          .toLowerCase()
+          .includes(q),
+      )
     : mine
       ? works.slice(0, 3)
       : examples;
@@ -277,7 +357,12 @@ function list() {
     const title = rowButton(null, song.title, run, 'title');
     title.textContent = song.title;
     const meta = document.createElement('small');
-    meta.textContent = `${song.score.style} · ${song.score.instrument} · ${song.score.bpm} BPM`;
+    const kind = song.lyrics
+      ? temporary.has(song.id)
+        ? '人声 · 临时'
+        : '人声'
+      : song.score.instrument;
+    meta.textContent = `${song.score.style} · ${kind} · ${song.score.bpm} BPM`;
     summary.append(title, meta);
     const time = document.createElement('span');
     time.className = 'row-time';
@@ -301,8 +386,12 @@ function removeSong(song) {
     `从${desktop ? '桌面作品库' : '当前浏览器'}中删除《${song.title}》？删除后无法恢复。`;
   $('confirmRemove').onclick = async () => {
     $('remove').close();
-    await changeWorks((items) => items.filter((s) => s.id !== song.id));
-    syncPlayer();
+    try {
+      await changeWorks((items) => items.filter((s) => s.id !== song.id), song);
+      syncPlayer();
+    } catch (error) {
+      toast(error.message);
+    }
   };
   $('remove').showModal();
 }
@@ -360,11 +449,54 @@ function displayPlay() {
       .setAttribute('aria-label', `${active && playing ? '暂停' : '播放'} ${name}`);
   }
 }
+function showLyrics(song) {
+  const view = $('lyricView');
+  view.replaceChildren();
+  view.hidden = true;
+  if (!song?.lyrics || !Array.isArray(song.lines)) return;
+  const lines = song.lyrics
+    .split('\n')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (lines.length !== song.lines.length) return;
+  for (const [index, line] of lines.entries()) {
+    const seconds = song.lines[index] / 1000;
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = line;
+    button.title = `跳转至 ${format(seconds)}`;
+    button.onclick = () => {
+      audio.currentTime = seconds;
+      setTime();
+    };
+    view.append(button);
+  }
+  view.hidden = false;
+  view.scrollTop = 0;
+}
 function setTime() {
   $('elapsed').textContent = format(audio.currentTime || 0);
   $('seek').value = Math.round(
     (1000 * (audio.currentTime || 0)) / (audio.duration || current?.seconds || 1),
   );
+  const view = $('lyricView');
+  if (!view.hidden) {
+    const ms = Math.round(audio.currentTime * 1000);
+    let index = current.lines.length - 1;
+    while (index >= 0 && current.lines[index] > ms) index--;
+    const next = view.children[index];
+    const active = view.querySelector('.active');
+    if (active !== next) {
+      active?.classList.remove('active');
+      active?.removeAttribute('aria-current');
+      if (next) {
+        next.classList.add('active');
+        next.setAttribute('aria-current', 'true');
+        const top = next.getBoundingClientRect().top - view.getBoundingClientRect().top;
+        view.scrollTop += top - (view.clientHeight - next.offsetHeight) / 2;
+      } else view.scrollTop = 0;
+    }
+  }
   wave();
 }
 async function toggle() {
@@ -389,6 +521,13 @@ async function playTrack(song, queue, autoplay, result) {
   const id = ++playbackId;
   loading = true;
   audio.pause();
+  if (playbackUrl) {
+    audio.removeAttribute('src');
+    audio.load();
+    URL.revokeObjectURL(playbackUrl);
+    playbackUrl = null;
+  }
+  showLyrics();
   files = null;
   peaks = null;
   $('play').disabled = $('seek').disabled = $('export').disabled = true;
@@ -400,7 +539,7 @@ async function playTrack(song, queue, autoplay, result) {
   $('cover').src = art(song);
   $('trackName').textContent = song.title;
   $('trackName').title = song.title;
-  $('trackSource').textContent = song.source;
+  $('trackSource').textContent = song.lyrics ? `${song.source} · 人声` : song.source;
   $('meta').textContent =
     `${song.score.style}　·　${song.score.instrument}　·　${song.score.bpm} BPM`;
   $('duration').textContent = format(song.seconds);
@@ -409,13 +548,13 @@ async function playTrack(song, queue, autoplay, result) {
   wave();
   displayPlay();
   try {
-    const data = result || (await render({ score: song.score, seconds: song.seconds }));
+    const data = result || (await songFiles(song));
     if (id !== playbackId) return;
-    files = data;
     peaks = measure(data.wav);
-    if (playbackUrl) URL.revokeObjectURL(playbackUrl);
+    files = data;
     playbackUrl = URL.createObjectURL(new Blob([files.wav], { type: 'audio/wav' }));
     audio.src = playbackUrl;
+    showLyrics(song);
     wave();
   } catch (err) {
     if (id === playbackId) toast(err.message);
@@ -426,7 +565,7 @@ async function playTrack(song, queue, autoplay, result) {
       $('seek').disabled = $('export').disabled = !files;
     }
   }
-  if (autoplay && files) await toggle();
+  if (id === playbackId && autoplay && files) await toggle();
 }
 function skip(delta) {
   const queue = currentQueue;
@@ -434,17 +573,36 @@ function skip(delta) {
     playTrack(queue[(trackIndex + delta + queue.length) % queue.length], queue, true);
 }
 let downloads = [];
+$('download').addEventListener('close', () => {
+  downloads.forEach((url) => URL.revokeObjectURL(url));
+  downloads = [];
+});
+function scoreJSON(song) {
+  const score = song.lyrics
+    ? { ...song.score, lyrics: song.lyrics, lines: song.lines }
+    : song.score;
+  return JSON.stringify(score, null, 2);
+}
 let saving = false;
 async function saveNative(song, format) {
   if (saving) return;
   saving = true;
   errorAt('saveError');
   try {
-    const saved = await native('save_music', {
-      input: { score: song.score, seconds: song.seconds },
-      title: song.title,
-      format,
-    });
+    let saved;
+    if (song.lyrics) {
+      const bytes =
+        format === 'json'
+          ? new TextEncoder().encode(scoreJSON(song))
+          : new Uint8Array((await songFiles(song))[format]);
+      saved = await native('save_song', packet({ format, title: song.title }, bytes));
+    } else {
+      saved = await native('save_music', {
+        input: { score: song.score, seconds: song.seconds },
+        title: song.title,
+        format,
+      });
+    }
     if (saved) {
       $('download').close();
       toast('作品已保存');
@@ -471,15 +629,13 @@ async function download(song) {
     return;
   }
   try {
-    const data =
-      (song.id === current?.id && files) ||
-      (await render({ score: song.score, seconds: song.seconds }));
+    const data = await songFiles(song);
     downloads.forEach((url) => URL.revokeObjectURL(url));
     downloads = [];
     for (const [id, bytes, ext, type] of [
       ['wav', data.wav, 'wav', 'audio/wav'],
       ['midi', data.midi, 'mid', 'audio/midi'],
-      ['json', JSON.stringify(song.score, null, 2), 'json', 'application/json'],
+      ['json', scoreJSON(song), 'json', 'application/json'],
     ]) {
       const url = URL.createObjectURL(new Blob([bytes], { type }));
       downloads.push(url);
@@ -517,12 +673,47 @@ function titleFor(prompt) {
       .join('')
   );
 }
+async function writeLyrics() {
+  if (settings.engine !== 'api') {
+    openDialog('settings', true);
+    throw new Error('请先连接对话模型，然后再次点击「AI 写词」。');
+  }
+  const { prompt, style, seconds } = currentForm();
+  if (!prompt) throw new Error('请先写下创作描述。');
+  const content = `为一首 ${seconds} 秒的${style}歌曲写原创普通话歌词，主题如下。只返回歌词正文，纯汉字，每句六至十个字，每行一句，共约 ${Math.round(seconds * 1.8)} 字。不要标题、行号、标记、解释或引用已有作品。\n${prompt}`;
+  const controller = new AbortController(),
+    timer = setTimeout(() => controller.abort(), 90000);
+  try {
+    const answer = desktop
+      ? await native('compose_music', {
+          address: settings.base,
+          model: settings.model,
+          key: settings.key,
+          content,
+        })
+      : await chatText(settings, content, controller.signal);
+    const text =
+      typeof answer === 'string' && answer.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+    if (!text || text.length > 1200) throw new Error('没有获得合适长度的歌词，请换个描述重试。');
+    return text;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+const vocals = setupVocals({ desktop, native, audio, write: writeLyrics, form: currentForm });
 async function generate(manual = false) {
   if (generating) return;
   const form = currentForm();
   errorAt('error');
   errorAt('pasteError');
   if (!form.prompt) return errorAt('error', '请先写下创作描述。');
+  let take;
+  try {
+    take = vocals.snapshot();
+  } catch (error) {
+    return errorAt(manual ? 'pasteError' : 'error', error.message);
+  }
+  if (take) form.lineLengths = take.lengths;
   if (settings.engine === 'paste' && !manual) {
     $('instructions').value = instruction(form);
     $('answer').value = '';
@@ -532,6 +723,7 @@ async function generate(manual = false) {
   const mode = settings.engine,
     title = titleFor(form.prompt);
   generating = true;
+  vocals.lock(true);
   $('generate').disabled = true;
   $('pasteForm').querySelector('.primary').disabled = true;
   $('generate').querySelector('span').textContent =
@@ -555,7 +747,19 @@ async function generate(manual = false) {
     }
     if (mode === 'paste') score = parseScore($('answer').value);
     const seed = crypto.getRandomValues(new Uint32Array(1))[0];
-    const data = await render({ ...form, seed, score });
+    clearTimeout(timer);
+    delete form.lineLengths;
+    if (manual) $('manual').close();
+    if (take?.imitate) {
+      $('cancelVoice').hidden = false;
+      $('cancelVoice').onclick = () => controller.abort('cancel');
+    }
+    const voice = await take?.prepare(controller.signal, (message) => {
+      $('generate').querySelector('span').textContent = message;
+    });
+    $('cancelVoice').hidden = true;
+    if (take) $('generate').querySelector('span').textContent = '正在演唱与混音…';
+    const data = await render({ ...form, seed, score, vocal: take?.vocal }, voice);
     const artwork = /雨|夜|城市|霓虹|傍晚的街/.test(form.prompt)
       ? 'night'
       : /山|草|森林|野花|阳光/.test(form.prompt)
@@ -572,8 +776,12 @@ async function generate(manual = false) {
       score: data.score,
       source: mode === 'local' ? '本地作曲' : mode === 'api' ? '大模型作曲' : '导入乐谱',
     };
-    const saved = await changeWorks((items) => [song, ...items]);
-    if (manual) $('manual').close();
+    if (take) {
+      song.lyrics = take.vocal.lyrics;
+      song.lines = data.lines;
+      song.source += take.imitate ? ' · 音色演唱' : ' · 朗读演唱';
+    }
+    const saved = await addSong(song, data);
     showWorks = true;
     $('search').value = '';
     list();
@@ -581,11 +789,18 @@ async function generate(manual = false) {
     if (saved) toast('已保存到「我的作品」');
     $('player').scrollIntoView({ block: 'nearest' });
   } catch (err) {
-    const message = controller.signal.aborted ? '请求超时，请检查模型服务后再试。' : err.message;
+    const message =
+      controller.signal.reason === 'cancel'
+        ? '已取消合成。'
+        : controller.signal.aborted
+          ? '请求超时，请检查模型服务后再试。'
+          : err.message;
     errorAt(manual && $('manual').open ? 'pasteError' : 'error', message);
   } finally {
     clearTimeout(timer);
     generating = false;
+    vocals.lock(false);
+    $('cancelVoice').hidden = true;
     $('generate').disabled = false;
     $('pasteForm').querySelector('.primary').disabled = false;
     $('generate').querySelector('span').textContent =
@@ -671,7 +886,7 @@ function engineUI() {
   for (const id of ['base', 'key']) $(id).disabled = method !== 'api';
   $('explain').textContent = {
     local: '按描述中的节奏、情绪和乐器关键词在本机编曲，无需调用大模型。',
-    api: '请先确认服务地址，再填写密钥。模型负责写谱，音乐由本机合成。',
+    api: '请先确认服务地址，再填写密钥。模型可写谱、写词，录音只在本机处理。',
     paste: '在创作区获取指令，复制到你常用的大模型，再把回答粘贴回来。本页不需要 API 密钥。',
   }[method];
   $('modelPrivacy').textContent =
@@ -680,7 +895,7 @@ function engineUI() {
       : location.origin === 'https://www.1516.cloud'
         ? '默认服务由官网转发，其他服务由浏览器直连。'
         : '浏览器直连所填服务，需允许跨域访问。') +
-    '密钥只在当前窗口内存中保留。点击生成时会发送描述和参数，可能产生费用。';
+    '密钥只在当前窗口内存中保留。AI 写词和大模型作曲会发送描述和相关参数，可能产生费用。';
   errorAt('modelError');
   queueLookup();
 }
@@ -802,7 +1017,7 @@ if (desktop) {
   $('download').querySelector('h2').textContent = '另存作品';
   $('export').lastChild.textContent = '另存为';
   $('helpWorks').textContent =
-    '作品保存在桌面作品库，与网页版分开存放。按 ⌘S 或 Ctrl+S 导出 WAV、分轨 MIDI 或 JSON 乐谱。重新导入乐谱时请选好时长。当前版本不合成人声。';
+    '作品保存在桌面作品库，与网页版分开存放。按 ⌘S 或 Ctrl+S 导出 WAV、分轨 MIDI 或 JSON 乐谱。重新导入乐谱时请选好时长。人声作品的 WAV 包含演唱。';
   window.addEventListener('keydown', (e) => {
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
       e.preventDefault();

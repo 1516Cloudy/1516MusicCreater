@@ -9,3 +9,6 @@
 /src-tauri/target/
 /src-tauri/gen/
 /packages/
+
+/web/runtime/
+/web/voice-pack/

@@ -1,0 +1,22 @@
+1516音乐助手可选普通话音色包 / Optional Mandarin voice pack
+
+此免费下载仅用于非商业创作和研究。请确保录音及演唱用途已获授权。
+ZipVoice-Distill INT8, trained on Emilia. Non-commercial use only, CC BY-NC.
+Han Zhu, Wei Kang, Zengwei Yao, Liyong Guo, Fangjun Kuang, Zhaoqing Li,
+Weiji Zhuang, Long Lin and Daniel Povey (k2-fsa / ZipVoice, 2025).
+Model card and conditions: https://huggingface.co/k2-fsa/ZipVoice
+License: https://creativecommons.org/licenses/by-nc/4.0/
+Upstream work: https://github.com/k2-fsa/ZipVoice
+Unmodified encoder.int8.onnx, decoder.int8.onnx and tokens.txt extracted from
+https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/sherpa-onnx-zipvoice-distill-int8-zh-en-emilia.tar.bz2
+
+Vocos mel 24 kHz by Hubert Siuzdak / Charactr Inc., MIT license (VOCOS-LICENSE.txt).
+https://huggingface.co/charactr/vocos-mel-24khz
+Unmodified vocoder converted to ONNX by sherpa-onnx:
+https://github.com/k2-fsa/sherpa-onnx/releases/download/vocoder-models/vocos_24khz.onnx
+
+No weights are part of the source tree or application bundle.
+The speech inference implementation follows the ZipVoice and sherpa-onnx projects
+(https://github.com/k2-fsa/sherpa-onnx, Apache License 2.0).
+ONNX Runtime Web (Microsoft) and pinyin-pro are distributed under MIT licenses.
+See ONNXRUNTIME-LICENSE.txt and runtime/PINYIN-LICENSE.txt for their terms.

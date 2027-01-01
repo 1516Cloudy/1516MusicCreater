@@ -46,7 +46,7 @@ pub(super) struct Arrangement {
 }
 
 impl Score {
-    fn pitch(&self, degree: u8) -> u8 {
+    pub(super) fn pitch(&self, degree: u8) -> u8 {
         let scale = if self.minor {
             [0, 2, 3, 5, 7, 8, 10]
         } else {

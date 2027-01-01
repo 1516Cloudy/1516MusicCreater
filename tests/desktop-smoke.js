@@ -5,6 +5,9 @@ window.addEventListener('load', async () => {
   const waitFor = async (label, predicate) => {
     for (let i = 0; i < 150; i++) {
       if (predicate()) return;
+      const voiceError = $('voiceError');
+      if (voiceError && !voiceError.hidden && voiceError.textContent)
+        throw new Error(`${label} / ${voiceError.textContent}`);
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
     throw new Error(`${label} / ${$('error')?.textContent} / ${$('toast')?.textContent}`);
@@ -56,6 +59,69 @@ window.addEventListener('load', async () => {
       () => $('download').open && $('download').querySelectorAll('.save').length === 3,
     );
     if ($('wav').hasAttribute('download')) throw new Error('wrong export transport');
+    $('download').close();
+
+    // The private test view has no weights. Require the local inference worker
+    // and its bundled dependencies to start and reach the missing-model check.
+    if (!crypto.subtle) throw new Error('missing secure context for pack verification');
+    const probe = new Worker(new URL('./voice-worker.mjs', document.baseURI), { type: 'module' });
+    try {
+      await new Promise((resolve, reject) => {
+        probe.onerror = (e) => reject(new Error('voice worker failed: ' + e.message));
+        probe.onmessage = ({ data }) =>
+          data.error?.includes('音色包不完整')
+            ? resolve()
+            : reject(new Error('unexpected voice pack state: ' + data.error));
+        probe.postMessage({ pcm: new Int16Array(), transcript: '', lines: [] });
+      });
+    } finally {
+      probe.terminate();
+    }
+
+    // Exercise the real WebView file decoder and binary vocal IPC without
+    // requesting microphone access or using any recorded voice.
+    const { playbackBlob } = await import(new URL('./capture.mjs', document.baseURI).href);
+    const pcm = new Int16Array(2 * 24000);
+    for (let i = 0; i < pcm.length; i++) {
+      if (i % 12000 < 9600) pcm[i] = 9000 * Math.sin((2 * Math.PI * 180 * i) / 24000);
+    }
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([playbackBlob(pcm)], 'test.wav', { type: 'audio/wav' }));
+    const lyrics = '海风\n星光';
+    $('audio').muted = true;
+    $('createTab').click();
+    $('songMode').click();
+    $('readMode').click();
+    $('songName').value = '桌面演唱测试';
+    $('lyrics').value = lyrics;
+    $('lyrics').dispatchEvent(new Event('input', { bubbles: true }));
+    $('voiceConsent').click();
+    $('voiceFile').files = transfer.files;
+    $('voiceFile').dispatchEvent(new Event('change', { bubbles: true }));
+    await waitFor('import recording', () => !$('take').hidden && !$('generate').disabled);
+    $('generate').click();
+    await waitFor(
+      'native vocal render',
+      () =>
+        $('trackName').textContent === '桌面演唱测试' &&
+        $('audio').duration === 15 &&
+        !$('export').disabled &&
+        document.querySelectorAll('#lyricView button').length === 2,
+    );
+    const lines = Array.from(document.querySelectorAll('#lyricView button'));
+    if (lines.map((line) => line.textContent.trim()).join('\n') !== lyrics)
+      throw new Error('incorrect lyric cues');
+    const [song] = JSON.parse(localStorage.getItem('music1516.works.v1'));
+    if (song.title !== '桌面演唱测试' || song.lyrics !== lyrics)
+      throw new Error('missing lyrics in library');
+    $('export').click();
+    await waitFor(
+      'vocal export',
+      () =>
+        $('download').open &&
+        $('exportName').textContent === song.title &&
+        ['wav', 'midi', 'json'].every((id) => $(id).onclick && !$(id).hasAttribute('download')),
+    );
   } catch (e) {
     error = String(e);
   }

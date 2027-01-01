@@ -8,6 +8,7 @@
     <title>1516音乐助手 · 音乐创作</title>
     <link rel="icon" href="./logo.svg" />
     <link rel="stylesheet" href="./style.css" />
+    <link rel="stylesheet" href="./voice.css" />
     <script type="module" src="./app.js"></script>
   </head>
   <body>
@@ -37,6 +38,10 @@
           ><button type="button" id="pro" aria-pressed="false">
             <i data-icon="sliders"></i>专业模式
           </button>
+        </div>
+        <div class="switch songType" role="group" aria-label="作品类型">
+          <button type="button" id="instrumental" aria-pressed="true">纯音乐</button>
+          <button type="button" id="songMode" aria-pressed="false">人声歌曲</button>
         </div>
         <div class="field" id="titleField" hidden>
           <label for="songName">作品名称</label
@@ -104,10 +109,95 @@
           <button class="primary" id="generate" type="submit">
             <i data-icon="wave"></i><span>生成音乐</span>
           </button>
+          <button type="button" class="text-btn" id="cancelVoice" hidden>取消合成</button>
           <p id="error" role="alert" hidden></p>
         </div>
       </form>
       <div class="right">
+        <section class="panel" id="vocals" aria-label="人声创作" hidden>
+          <div class="voiceHead">
+            <h2>人声创作</h2>
+            <div class="switch" aria-label="演唱方式" role="group">
+              <button type="button" id="cloneMode" aria-pressed="true">用我的音色</button>
+              <button type="button" id="readMode" aria-pressed="false">朗读歌词</button>
+            </div>
+          </div>
+          <div class="voiceGrid">
+            <div class="words">
+              <div class="label">
+                <label for="lyrics">歌词</label
+                ><button type="button" class="text-btn" id="sampleLyrics">填入示例</button
+                ><button type="button" class="text-btn" id="writeLyrics">
+                  <i data-icon="spark"></i>AI 写词
+                </button>
+              </div>
+              <textarea
+                id="lyrics"
+                rows="6"
+                maxlength="1200"
+                spellcheck="false"
+                placeholder="每行一句，换行处会留出呼吸。&#10;可以自己写，也可以让模型起草。"
+              ></textarea>
+              <div id="meterText" class="note"></div>
+            </div>
+            <div class="mic">
+              <div id="reference">
+                <label for="transcript">请用普通话读这句话</label>
+                <textarea id="transcript" rows="2" maxlength="100">
+海风吹过山谷，云彩落在窗前。</textarea>
+                <p class="note">录 3–10 秒就能换词演唱。导入录音时，请把上方文字改成录音原文。</p>
+              </div>
+              <p class="note" id="readHint" hidden>
+                按顺序读完每一行歌词，字速均匀，句间稍停。最多 60
+                秒。直接用录音按旋律演唱，无需下载音色包。
+              </p>
+              <label class="check"
+                ><input type="checkbox" id="voiceConsent" />这是我的声音，或我已获演唱授权</label
+              >
+              <div class="voiceButtons">
+                <button type="button" class="button" id="recordVoice">
+                  <span class="recordDot"></span><span id="recordLabel">开始录音</span>
+                </button>
+                <button type="button" class="button" id="importVoice">导入录音</button>
+                <button type="button" class="text-btn" id="cancelRecord" hidden>取消</button>
+                <input type="file" id="voiceFile" accept="audio/*,.wav,.m4a,.mp3" hidden />
+              </div>
+              <progress id="voiceLevel" aria-label="麦克风音量" max="1" value="0" hidden></progress>
+              <div class="voiceButtons" id="take" hidden>
+                <span id="takeTime"></span
+                ><button type="button" id="previewTake" class="text-btn">试听</button
+                ><button type="button" id="clearTake" class="text-btn">清除</button>
+              </div>
+            </div>
+          </div>
+          <div class="voiceTools">
+            <label
+              >音域<select id="range">
+                <option value="low">中低音</option>
+                <option value="high">中高音</option>
+              </select></label
+            >
+            <label
+              >人声<input type="range" id="gain" min="30" max="200" value="110" /><output
+                id="gainText"
+                >110%</output
+              ></label
+            >
+          </div>
+          <div id="packBlock">
+            <div class="voiceButtons">
+              <span>ZipVoice · 仅限非商业使用</span
+              ><button type="button" class="text-btn" id="getPack">下载音色包 · 184 MB</button
+              ><button type="button" class="text-btn" id="deletePack" hidden>清除音色包</button>
+            </div>
+            <p id="packStatus" role="status" class="note">首次需下载，之后在本机合成普通话人声。</p>
+          </div>
+          <p class="note">
+            录音仅在本机临时使用。含人声的成曲和歌词会存入本地作品库。AI
+            写词只发送创作描述、风格和时长。
+          </p>
+          <p id="voiceError" class="danger" role="alert" hidden></p>
+        </section>
         <section class="panel player" id="player" aria-label="音乐播放器">
           <div class="backdrop" id="backdrop"></div>
           <div class="album">
@@ -130,6 +220,7 @@
               </div>
             </div>
           </div>
+          <div id="lyricView" hidden></div>
           <div class="seek">
             <span id="elapsed">00:00</span>
             <div class="wave">
@@ -183,7 +274,7 @@
             <input
               type="search"
               id="search"
-              placeholder="搜索作品名称、风格或描述"
+              placeholder="搜索作品名称、歌词、风格或描述"
               aria-label="搜索作品"
             />
           </div>
@@ -307,12 +398,36 @@
         在「模型设置」选择「连接大模型」，确认地址并粘贴 API Key，再从列表选择支持 Chat Completions
         的对话模型。也可手动填写模型 ID、粘贴乐谱或用本地规则作曲。
       </p>
+      <h3>让自己的声音唱歌</h3>
+      <p>
+        选择「人声歌曲」，填写原创歌词。选「用我的音色」录参考句，或选「朗读歌词」读完整首。录音请靠近麦克风并避开背景音乐。音色模仿、咬字和音准会随录音变化。仅使用自己或经授权的声音。
+      </p>
+      <p>
+        WAV 含完整演唱，MIDI 含歌词和旋律，JSON
+        含乐谱和带时间的歌词。重新导入乐谱时，如要演唱请重新录音。
+      </p>
       <h3>保留你的作品</h3>
       <p id="helpWorks">
-        当前版本创作器乐曲，不合成人声。作品存放在当前浏览器，下载 WAV 用于试听，或导出 MIDI
-        继续编曲。JSON 仅保存乐谱，重新导入时请选好时长。
+        作品存放在当前浏览器，下载 WAV 用于试听，或导出 MIDI 继续编曲。JSON
+        不含录音，重新导入时请选好时长。
       </p>
       <button class="primary" data-close>开始创作</button>
+    </dialog>
+    <dialog id="voiceLicense">
+      <div class="dialog-head">
+        <h2>启用普通话音色包</h2>
+        <button class="icon" data-close aria-label="关闭"><i data-icon="x"></i></button>
+      </div>
+      <p>本功能免费，仅限非商业用途。使用自己或经授权的声音，并在分享时说明人声由 AI 合成。</p>
+      <p>
+        ZipVoice-Distill（Han Zhu 等，k2-fsa，Emilia 预训练权重）采用 CC BY-NC 许可。使用
+        sherpa-onnx 转换的 INT8 文件和 Charactr 的 Vocos（MIT）。
+      </p>
+      <p>
+        将从 1516.cloud 下载约 184
+        MB，在设备上验证并缓存。不会上传你的录音。每句可能需要数十秒，建议在电脑上操作。
+      </p>
+      <button type="button" class="primary" id="acceptPack">同意仅限非商用，开始下载</button>
     </dialog>
     <dialog id="remove">
       <div class="dialog-head">

@@ -27,10 +27,40 @@ pub struct Request {
     drums: Option<bool>,
     #[serde(default)]
     minor: Option<bool>,
+    #[serde(default)]
+    vocal: Option<VocalSettings>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct VocalSettings {
+    lyrics: String,
+    parts: Vec<usize>,
+    high: bool,
+    gain: f32,
+}
+
+pub fn render_song(mut input: Request, voice: &[i16]) -> Result<(Score, music::Song), String> {
+    let settings = input.vocal.take().ok_or("请填写歌词和人声设置")?;
+    let seconds = input.seconds;
+    let score = input.prepare()?;
+    let song = music::song(
+        &score,
+        seconds,
+        &settings.lyrics,
+        voice,
+        &settings.parts,
+        settings.high,
+        settings.gain,
+    )?;
+    Ok((score, song))
 }
 
 impl Request {
     pub fn prepare(self) -> Result<Score, String> {
+        if self.vocal.is_some() {
+            return Err("人声作品需要提供录音".into());
+        }
         if !matches!(self.seconds, 15 | 30 | 60) {
             return Err("请选择 15、30 或 60 秒".into());
         }
@@ -66,6 +96,7 @@ impl Request {
 #[derive(Default)]
 struct Buffers {
     input: Vec<u8>,
+    voice: Vec<i16>,
     header: Vec<u8>,
     wav: Vec<u8>,
     midi: Vec<u8>,
@@ -76,12 +107,21 @@ impl Buffers {
         let request: Request = serde_json::from_slice(&self.input)
             .map_err(|_| "无法读取乐谱。请检查 JSON 中的字段、数字和布尔值。")?;
         let seconds = request.seconds;
-        let score = request.prepare()?;
-        self.wav = music::wav(&score, seconds);
-        self.midi = music::midi(&score, seconds);
-        self.header = json!({"score": score, "wav": self.wav.len(), "midi": self.midi.len()})
-            .to_string()
-            .into_bytes();
+        let (score, lines) = if request.vocal.is_some() {
+            let (score, song) = render_song(request, &self.voice)?;
+            self.wav = song.wav;
+            self.midi = song.midi;
+            (score, song.lines)
+        } else {
+            let score = request.prepare()?;
+            self.wav = music::wav(&score, seconds);
+            self.midi = music::midi(&score, seconds);
+            (score, vec![])
+        };
+        self.header =
+            json!({"score": score,"lines":lines, "wav": self.wav.len(), "midi": self.midi.len()})
+                .to_string()
+                .into_bytes();
         Ok(())
     }
 }
@@ -100,6 +140,17 @@ pub extern "C" fn reserve_input(len: usize) -> *mut u8 {
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn reserve_voice(samples: usize) -> *mut i16 {
+    if samples == 0 || samples > 120 * 24000 {
+        return std::ptr::null_mut();
+    }
+    DATA.with_borrow_mut(|data| {
+        data.voice.resize(samples, 0);
+        data.voice.as_mut_ptr()
+    })
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn render() -> usize {
     DATA.with_borrow_mut(|data| {
         data.wav = Vec::new();
@@ -107,6 +158,8 @@ pub extern "C" fn render() -> usize {
         if let Err(err) = data.render() {
             data.header = json!({"error":err}).to_string().into_bytes();
         }
+        data.voice.fill(0);
+        data.voice.clear();
         data.header.len()
     })
 }

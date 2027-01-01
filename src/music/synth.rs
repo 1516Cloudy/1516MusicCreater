@@ -1,10 +1,10 @@
 use super::{
     Rng, Score,
-    arrangement::{Note, PPQ},
+    arrangement::{Arrangement, Note, PPQ},
 };
 use std::{f32::consts::TAU, sync::OnceLock};
 
-const RATE: usize = 24_000;
+pub(super) const RATE: usize = 24_000;
 const HZ: f32 = RATE as f32;
 type Frame = [f32; 2];
 
@@ -193,20 +193,26 @@ fn encode(mix: Vec<Frame>) -> Vec<u8> {
     bytes
 }
 
+impl Arrangement {
+    pub(super) fn frames(&self, ticks: u32) -> usize {
+        (ticks as u64 * RATE as u64 * self.micros as u64 / (PPQ as u64 * 1_000_000)) as usize
+    }
+}
+
 /// 24 kHz stereo 16-bit linear PCM. Invalid scores or durations return an empty byte vector.
 pub fn wav(score: &Score, seconds: u32) -> Vec<u8> {
     if score.validate().is_err() || !(1..=60).contains(&seconds) {
         return vec![];
     }
-    let song = score.arrange(seconds);
+    render(&score.arrange(seconds), seconds, &[], 1.)
+}
+
+pub(super) fn render(song: &Arrangement, seconds: u32, voice: &[f32], gain: f32) -> Vec<u8> {
     let beat = (HZ * song.micros as f32 / 1_000_000.).round() as usize;
-    let frames = |ticks: u32| {
-        (ticks as u64 * RATE as u64 * song.micros as u64 / (PPQ as u64 * 1_000_000)) as usize
-    };
     let mut mix = vec![[0.; 2]; RATE * seconds as usize];
     let mut sound = Vec::new();
     let mut noise = Rng(1516);
-    for part in song.tracks {
+    for part in &song.tracks {
         let level = match part.channel {
             0 => 0.49,
             1 => 0.31,
@@ -214,9 +220,9 @@ pub fn wav(score: &Score, seconds: u32) -> Vec<u8> {
             _ => 0.46,
         };
         let pan = part.pan as f32 / 127.;
-        for note in part.notes {
-            let start = frames(note.start);
-            let hold = frames(note.len);
+        for &note in &part.notes {
+            let start = song.frames(note.start);
+            let hold = song.frames(note.len);
             let length = match (part.channel, note.pitch) {
                 (9, 42) => RATE / 8,
                 (9, _) => RATE / 2,
@@ -241,6 +247,16 @@ pub fn wav(score: &Score, seconds: u32) -> Vec<u8> {
                 frame[0] += sample * left;
                 frame[1] += sample * right;
             }
+        }
+    }
+    // Keep the singer centered. A fast attack, slower release ducks the backing
+    // at most 22% during active singing, preserving instrumental interludes.
+    let mut activity = 0.;
+    for (frame, &sample) in mix.iter_mut().zip(voice) {
+        let target = (sample.abs() * 12.).min(1.);
+        activity += (target - activity) * if target > activity { 0.007 } else { 0.0004 };
+        for side in frame {
+            *side = *side * (1. - 0.22 * activity) + sample * gain * 1.25;
         }
     }
     room(&mut mix, beat);

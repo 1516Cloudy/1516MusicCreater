@@ -5,8 +5,10 @@
 
 mod media;
 mod model;
+mod recording;
+use recording::{record_cancel, record_level, record_start, record_stop};
 
-use media::{render_music, save_music};
+use media::{render_music, render_song, save_music, save_song};
 use model::{compose_music, list_models};
 use tauri::{WebviewUrl, WebviewWindowBuilder};
 
@@ -42,7 +44,7 @@ fn test_models_service() -> std::io::Result<String> {
 fn smoke_done(app: tauri::AppHandle, error: String) {
     if error.is_empty() {
         println!(
-            "PASS: bundled UI, model picker, native preview, 15s composition, library and export menu"
+            "PASS: bundled UI, model picker, voice worker, 15s instrumental and vocal renders, lyrics, library and export menu"
         );
         app.exit(0);
     } else {
@@ -69,6 +71,12 @@ fn main() {
             .invoke_handler(tauri::generate_handler![
                 render_music,
                 save_music,
+                render_song,
+                save_song,
+                record_start,
+                record_stop,
+                record_cancel,
+                record_level,
                 compose_music,
                 list_models
             ])
@@ -77,6 +85,12 @@ fn main() {
     let builder = builder.invoke_handler(tauri::generate_handler![
         render_music,
         save_music,
+        render_song,
+        save_song,
+        record_start,
+        record_stop,
+        record_cancel,
+        record_level,
         compose_music,
         list_models,
         smoke_done

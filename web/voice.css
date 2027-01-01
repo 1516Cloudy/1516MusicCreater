@@ -1,0 +1,209 @@
+.songType button[aria-pressed='true'] {
+  color: var(--lime);
+  background: #283021;
+}
+.songType button {
+  min-height: 34px;
+}
+.editor {
+  gap: clamp(14px, 2.1vh, 22px);
+}
+#vocals {
+  padding: 22px 25px;
+  display: grid;
+  gap: 16px;
+  font-size: 14px;
+  min-width: 0;
+}
+.voiceHead,
+.voiceTools,
+.voiceButtons,
+.voiceTools label,
+#vocals .label {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.voiceHead,
+#vocals .label {
+  justify-content: space-between;
+}
+.voiceHead .switch {
+  min-width: 235px;
+}
+.voiceHead button {
+  min-height: 34px;
+  font-size: 13px;
+}
+.voiceGrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+  gap: 24px;
+}
+#vocals .label {
+  margin-bottom: 6px;
+}
+#vocals .label label {
+  margin-right: auto;
+}
+#vocals textarea {
+  display: block;
+  resize: vertical;
+  line-height: 1.75;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--well);
+  color: #efefef;
+  border: 1px solid var(--line);
+  width: 100%;
+  margin: 7px 0;
+  font: inherit;
+  line-height: 1.7;
+}
+#vocals textarea:focus {
+  outline: 1px solid var(--lime);
+}
+#vocals #lyrics {
+  min-height: 168px;
+}
+#vocals .note {
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--muted);
+  margin: 0;
+}
+#vocals .mic {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+#vocals .check {
+  font-size: 13px;
+  white-space: normal;
+  line-height: 1.6;
+  align-items: flex-start;
+}
+#vocals .check input {
+  flex: none;
+  margin-top: 2px;
+}
+#vocals .text-btn {
+  color: var(--lime);
+}
+#vocals .button {
+  font-size: 13px;
+  padding: 0 14px;
+  height: 36px;
+}
+#voiceLevel {
+  height: 7px;
+  width: 100%;
+  accent-color: var(--lime);
+}
+.recordDot {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  background: #ff736f;
+  border-radius: 50%;
+}
+#recordVoice.recording {
+  border-color: #ee847788;
+  color: #ffaaa4;
+}
+#take {
+  color: var(--muted);
+  font-size: 13px;
+}
+#take #clearTake {
+  color: #f3ad9f;
+}
+.voiceTools {
+  gap: 18px;
+  font-size: 13px;
+}
+.voiceTools select {
+  padding: 6px 8px;
+  width: auto;
+  font-size: 13px;
+  border-radius: 8px;
+  margin: 0;
+}
+.voiceTools input[type='range'] {
+  width: min(130px, 28vw);
+}
+.voiceTools output {
+  min-width: 40px;
+  color: var(--lime);
+}
+#packBlock {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+  line-height: 1.75;
+  font-size: 13px;
+}
+#packBlock .voiceButtons {
+  gap: 6px 14px;
+}
+#packBlock #deletePack {
+  color: var(--muted);
+}
+#lyricView {
+  margin-top: 18px;
+  max-height: 112px;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+#lyricView button {
+  color: #ffffffad;
+  display: block;
+  padding: 5px;
+  width: 100%;
+  font-size: 15px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+#lyricView button:hover,
+#lyricView button.active {
+  color: var(--lime);
+}
+#cancelVoice {
+  align-self: center;
+  color: var(--lime);
+}
+#voiceError {
+  margin: 0;
+  line-height: 1.6;
+}
+@media (max-width: 1080px) and (min-width: 901px), (max-width: 620px) {
+  .voiceGrid {
+    grid-template-columns: 1fr;
+    gap: 14px;
+  }
+  #vocals {
+    padding: 16px;
+  }
+  .voiceHead .switch {
+    min-width: min(230px, 100%);
+  }
+}
+@media (max-width: 900px) {
+  #vocals {
+    border-radius: 0;
+    border-width: 1px 0;
+    padding: 16px 0;
+  }
+}
+/* Keep the create action beside the recording controls even on long playlists. */
+@media (min-width: 901px) {
+  .editor:has(#songMode[aria-pressed='true']) {
+    min-height: 0;
+    position: sticky;
+    top: 12px;
+  }
+  .editor:has(#songMode[aria-pressed='true']) .prompt textarea {
+    height: clamp(70px, 10vh, 112px);
+  }
+}

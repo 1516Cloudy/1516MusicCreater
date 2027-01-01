@@ -9,7 +9,7 @@
     "withGlobalTauri": true,
     "security": {
       "capabilities": [],
-      "csp": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; media-src blob:; connect-src 'self' ipc: http://ipc.localhost; base-uri 'none'; object-src 'none'; form-action 'none'"
+      "csp": "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self'; img-src 'self'; media-src blob:; connect-src 'self' ipc: http://ipc.localhost https://www.1516.cloud/demo/music-voice/v1/; base-uri 'none'; object-src 'none'; form-action 'none'"
     }
   },
   "bundle": {
@@ -18,7 +18,7 @@
     "category": "Music",
     "publisher": "1516Cloudy",
     "shortDescription": "1516音乐助手 · AI 作曲与本地编曲",
-    "longDescription": "用文字描述灵感，让大模型创作旋律。支持离线作曲、试听、保存作品，导出 WAV、MIDI 和 JSON 乐谱。",
+    "longDescription": "用文字描述灵感，让大模型创作旋律。支持歌词、录音演唱、离线作曲和试听，导出 WAV、MIDI 和 JSON 乐谱。",
     "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"],
     "macOS": { "minimumSystemVersion": "13.0", "signingIdentity": "-" },
     "windows": {
